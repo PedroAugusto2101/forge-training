@@ -1,29 +1,111 @@
-# FORGE — Training Log
+# FORGE — Training Log v2.0.0
 
-Diário pessoal de treinos em português brasileiro. HTML, CSS e JavaScript puro, sem dependências, backend, CDN, analytics ou serviços pagos. A rotina fornecida está cadastrada em sete dias; sessões e medidas começam vazias.
+Diário pessoal de treinos em português brasileiro. HTML, CSS e JavaScript puro, sem dependências, backend, CDN, analytics ou serviços pagos. Novas instalações usam o **Athletic Cutting V2**; sessões e medidas começam vazias. Instalações anteriores recebem os novos planos, mas só trocam a agenda mediante confirmação.
 
 ## Arquivos
 
 - `index.html`: interface, estilos e lógica do aplicativo.
+- `program-v2.js`: catálogo Athletic Cutting V2, migração aditiva, alternância de programas e indicadores esportivos.
+- `intervals.js`: fases manuais, acompanhamento por timestamps e histórico dos intervalos.
+- `validation-v2.js`: validação dos campos aditivos de programas, superséries e intervalos.
+- `tests/browser.cjs`: testes com dados sintéticos no Chromium, sem dependências de produção.
+- `CHANGELOG.md`: histórico de versões.
 - `manifest.webmanifest`: instalação PWA e caminhos relativos.
 - `sw.js`: cache offline e atualização controlada.
 - `icons/`: ícones PNG de 192 e 512 px, maskable de 512 px e Apple Touch de 180 px.
 - `.nojekyll`: permite servir diretamente os arquivos estáticos no GitHub Pages.
 - `.gitignore`: exclui backups pessoais e arquivos temporários do versionamento.
 
-## Publicar gratuitamente no GitHub Pages
+## Publicar esta atualização no GitHub Pages
 
-1. Crie um repositório **público** na sua conta GitHub, por exemplo `forge-training-log`. O código será público; seus registros locais não são enviados ao repositório.
-2. Envie **o conteúdo desta pasta**, incluindo a pasta `icons`, para a raiz do repositório. `index.html` deve ficar na raiz, e não dentro de uma pasta extra `forge`.
-3. No repositório, abra **Settings → Pages**.
-4. Em **Build and deployment**, selecione **Deploy from a branch**.
-5. Escolha a branch `main`, pasta **/(root)** e salve.
-6. Espere a implantação terminar e abra o endereço informado pelo GitHub, normalmente `https://SEU-USUARIO.github.io/forge-training-log/`.
-7. Aguarde o aviso **FORGE pronto para usar offline**. Em Ajustes, consulte a situação do Service Worker.
+A implementação está na branch `feature/forge-v2`. Nenhum push ou deploy é necessário para testar localmente.
 
-Não é necessário executar build, instalar Node, configurar domínio ou cadastrar cartão. Consulte a [documentação oficial do GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) se os nomes da interface mudarem.
+1. Revise o diff e execute a suíte descrita em `VERIFICACAO.md`.
+2. Faça backup pelo FORGE instalado e guarde-o fora do repositório.
+3. Envie a branch `feature/forge-v2` e abra um PR para `main`; revise antes de integrar.
+4. Publique **todos os arquivos de produção juntos**, incluindo `program-v2.js`, `intervals.js` e `validation-v2.js`, com `CACHE_VERSION = "v2.0.0"`.
+5. Preserve a configuração Pages, a origem, a pasta e a URL existentes: `https://pedroaugusto2101.github.io/forge-training/`. Não crie outra instalação para atualizar.
+6. Após o deploy, siga a atualização no iPhone abaixo e a validação manual de `VERIFICACAO.md`.
 
-Não envie backups JSON, histórico, medidas ou capturas com seus dados para o repositório. O `.gitignore` é uma proteção auxiliar, não substitui conferir os arquivos antes de enviá-los.
+Não há build. Manifesto e ícones permanecem inalterados. Não envie backups JSON,
+histórico, medidas ou capturas com seus dados. O `.gitignore` é uma proteção
+auxiliar; confira o diff antes de enviar.
+
+## Athletic Cutting V2
+
+| Dia | Plano | Estimativa |
+|---|---|---|
+| Segunda | Full Body + Endurance · 18 séries | 55–65 min |
+| Terça | Active Recovery · caminhada | 60 min |
+| Quarta | Lower Body Athletic + Speed · 16 séries + 3 séries de saltos | 60–65 min |
+| Quinta | Active Recovery · caminhada | 60 min |
+| Sexta | Upper Body Hypertrophy · 22 séries | 55–65 min |
+| Sábado | Football Performance | Duração real da partida |
+| Domingo | Recovery | Livre, sem metas obrigatórias |
+
+As caminhadas de segunda, quarta e sexta são adicionais, fora da sessão da academia.
+O botão **Caminhada independente** em Hoje inicia uma sessão própria; finalize a
+atividade atual antes de iniciar outra. É possível finalizar várias atividades na
+mesma data. Use os campos de duração/distância/RPE e, em Notas e detalhes, velocidade
+média. Para lançar uma caminhada já feita, preencha seus valores e ajuste a duração
+total/data em Histórico → Editar.
+
+As 56 séries semanais excluem saltos, aquecimento e cardio. O plano contém
+orientações contextuais de RIR, execução, progressão manual e redução de volume.
+A cadeira adutora substitui o Copenhagen plank; búlgaro indica repetições **por
+perna**; elevação pélvica pode ser pulada por tempo ou recuperação. Sexta não contém
+pernas nem corrida intensa. Domingo é recuperação, sem obrigação de concluir etapas.
+
+### Intervalos e superséries
+
+- Segunda: resistência, 4 × 60/60 s, 5 × 60/60 s ou 5 × 75/45 s.
+- Quarta: esforços curtos, 4 × 20/100 s, 5 × 20/100 s ou 5 × 30/90 s.
+- Em **Configurar fase e velocidades**, selecione a fase manualmente. As semanas
+  são referências; o calendário nunca aumenta intensidade ou carga. A última
+  configuração escolhida fica salva separadamente para cada modalidade.
+- Aquecimento e desaceleração entram no total previsto, além dos 8–10 min dos
+  ciclos. As durações e velocidades de referência são editáveis antes de iniciar.
+- Conclua ou marque como puladas as séries de musculação/explosão antes de iniciar
+  os intervalos. É possível pausar, retomar, avançar etapas e encerrar. Pausar a
+  sessão pausa seu intervalo; um intervalo pausado manualmente permanece pausado.
+- O histórico separa etapas completas, avançadas e interrompidas, incluindo o
+  tempo parcial realizado e as velocidades de referência. Não há controle da
+  esteira ou medição automática de velocidade/distância.
+- O tempo inclui as transições de velocidade da esteira. Não há prescrição de
+  esforço máximo nem de saltar para suas laterais; a esteira não substitui
+  integralmente o sprint em campo. Os avisos são visuais e usam vibração quando
+  disponível. Não há promessa de alarme em segundo plano no iOS.
+- Superséries são desativadas inicialmente. Ative **Usar superséries opcionais**
+  na sessão: o descanso começa após concluir a mesma série de ambos os exercícios
+  do grupo. Registre cada exercício nos campos tradicionais. Os grupos e o
+  descanso após o par (referência 60–90 s) podem ser editados no plano.
+- Futebol inclui desempenho e fadiga de 1–10 opcionais, além de duração,
+  intensidade e observações. Nenhum desses campos é obrigatório.
+
+## Migração segura de uma instalação V1
+
+A inicialização lê e valida os cinco stores. Uma instalação só é nova se **todos**
+estiverem vazios. A migração prepara uma cópia em memória e adiciona os planos V2,
+exercícios que faltam e o catálogo de programas dentro de **uma transação atômica**.
+Não usa `clear()`, não apaga/recria o banco e não altera sessões ou exercícios existentes.
+
+Planos V2 usam `plan-v2-0` a `plan-v2-6`, mais `plan-v2-walk`. Exercícios equivalentes
+são reutilizados apenas quando nome/alias, tipo e capacidade de carga são compatíveis;
+os demais recebem `ex-v2-*`. Isso conserva a continuidade dos gráficos. Um conflito
+inesperado de ID interrompe a migração em vez de sobrescrever o registro.
+
+A configuração `programCatalogVersion` impede reinstalação ou duplicação. Edições
+posteriores dos planos V2 são preservadas. `currentProgram`, `appliedProgramVersion`
+e as agendas em `programs` registram a seleção. Trocar de programa guarda a agenda
+atual para reutilização e só muda a agenda selecionada e esses metadados.
+
+A oferta **Conheça o Athletic Cutting V2** permite exportar backup, aplicar mediante
+confirmação ou manter a rotina. Não é possível trocar durante sessão ativa. Se
+recusar, aplique depois em Ajustes → Programa de treinamento. Planos anteriores e
+personalizados continuam acessíveis em Organizar semana. A restauração explícita
+dos padrões V1 permanece disponível separadamente; sua confirmação avisa que
+reporá as edições desses padrões, preservando planos V2 e histórico. Em erro, a transação é
+abortada, a base anterior permanece intacta e o app exibe um aviso.
 
 ## Abrir localmente
 
@@ -71,8 +153,8 @@ Se precisar registrar os dois lados separadamente, acrescente uma série e anote
 Todas as métricas usam somente sessões finalizadas e séries marcadas como concluídas.
 
 - **Volume:** soma de `carga registrada × repetições` em musculação e calistenia com carga adicional positiva. Assistência, peso corporal e exercícios por tempo não entram no volume.
-- **Consistência:** sessões na semana e dias distintos com atividade. O percentual mensal considera os dias já transcorridos no mês, inclusive hoje. Recuperação registrada também conta como atividade.
-- **Por exercício:** maior carga, maior número de repetições, volume ou maior duração em cada sessão; gráfico dos últimos 12 registros.
+- **Consistência:** sessões e dias distintos com atividade, sem percentual que penalize dias planejados de descanso. Há frequência semanal de musculação e futebol e minutos separados de caminhada/corrida. Intervalos usam tempos efetivamente registrados; cardio antigo sem separação mantém seu indicador combinado.
+- **Por exercício:** maior carga, maior número de repetições, volume ou maior duração em cada sessão; gráfico dos últimos 12 registros e volume/séries diretas da semana. Séries indiretas não são contadas como diretas. Saltos e cardio nunca entram em volume em kg.
 - **1RM estimada:** fórmula de Epley `carga × (1 + repetições / 30)`, apenas em registros de musculação com carga positiva e 1 a 10 repetições. É uma estimativa orientativa, não uma prescrição de treino.
 - **Peso corporal:** medidas inseridas manualmente; gráfico dos últimos 12 registros.
 - **Cardio:** minutos concluídos de corrida/caminhada, natação e futebol. Distâncias de natação são em metros; corrida/caminhada em km. Velocidade opcional usa km/h.
@@ -87,12 +169,12 @@ Em **Ajustes → Exportar backup**, salve o arquivo `forge-backup-AAAA-MM-DD.jso
 Para importar:
 
 1. Finalize ou descarte uma sessão ativa no dispositivo de destino.
-2. Escolha **Importar JSON** e selecione um backup do FORGE v1, de até 10 MB.
+2. Escolha **Importar JSON** e selecione um backup do FORGE nos formatos 1 ou 2, de até 10 MB.
 3. Confira a prévia de contagens.
 4. Escolha **Mesclar** ou **Substituir**.
 5. Confirme a operação.
 
-**Mesclar:** preserva IDs ausentes no backup; registros com o mesmo ID são atualizados pela versão importada. Inclui planos e preferências. **Substituir:** troca toda a base local pela cópia importada. Exporte uma cópia atual antes de substituir. A importação verifica versão, tipos, datas, valores, IDs, referências dos planos e estrutura das séries; a gravação é atômica.
+**Mesclar:** preserva IDs ausentes no backup; registros com o mesmo ID são atualizados pela versão importada. Inclui planos e preferências. **Substituir:** troca toda a base local pela cópia importada. Exporte uma cópia atual antes de substituir. A importação verifica versão, tipos, datas, valores, IDs, referências dos planos, séries, programas e estado dos intervalos; a gravação é atômica. Ao importar V1, o catálogo V2 é disponibilizado sem ativá-lo. Mesclar V1 com uma instalação V2 mantém o catálogo instalado e suas edições. Backups V2 incluem programas, fases, superséries e intervalos; não devem ser importados no aplicativo V1.
 
 O JSON não é criptografado. Guarde-o de acordo com a privacidade desejada. Um backup de sessão ativa mantém seus timestamps originais; ao restaurá-lo mais tarde, o tempo fora do app continua contando se a sessão não estava pausada.
 
@@ -111,16 +193,22 @@ Os registros ficam no **IndexedDB deste navegador/origem**, com cinco stores: `e
 
 ## Offline e atualizações
 
-O Service Worker armazena o HTML, o manifesto e os ícones. Fontes do sistema e SVG inline evitam dependências externas. Após o cache inicial, abrir/recarregar o app e registrar treinos funciona sem acesso ao servidor.
+O Service Worker armazena o HTML, os três scripts locais, o manifesto e os ícones. Fontes do sistema e SVG inline evitam dependências externas. Após o cache inicial, abrir/recarregar o app e registrar treinos funciona sem acesso ao servidor.
 
 Para atualizar:
 
 1. Faça um backup dos registros.
 2. Edite/substitua os arquivos no repositório.
-3. **Altere `CACHE_VERSION` em `sw.js` em toda publicação que modificar arquivos**, por exemplo de `v1.0.2` para `v1.0.3`.
+3. **Altere `CACHE_VERSION` em `sw.js` em toda publicação que modificar arquivos**, por exemplo de `v2.0.0` para `v2.0.1`.
 4. Publique os arquivos juntos na mesma alteração/commit.
 5. No aplicativo conectado, use **Ajustes → Verificar atualização**.
 6. A nova versão aguarda. O botão **Atualizar agora** só é oferecido sem treino ativo; finalize o treino antes de aplicá-la.
+7. Confirme e aguarde a recarga. Em Ajustes, verifique **FORGE 2.0.0**.
+8. Exporte uma cópia e confirme **Aplicar novo programa** quando desejar mudar a agenda. O histórico permanece.
+
+No iPhone, faça esse processo no FORGE que já está instalado na Tela de Início,
+conectado à internet. Não remova/reinstale o app nem limpe dados para atualizar.
+Se houver outra aba do FORGE aberta, feche-a antes da aplicação da atualização.
 
 O cache antigo só é removido após a ativação da nova versão. A atualização não apaga o IndexedDB. Não use limpeza total de armazenamento para atualizar.
 
@@ -130,9 +218,22 @@ O iOS pode suspender JavaScript em segundo plano. Cronômetros usam timestamps p
 
 O script principal está separado por funções de domínio: dados iniciais, IndexedDB, renderização, execução, editores, backup, cronômetros, PWA e eventos. Não há build ou código remoto.
 
-O banco usa `indexedDB.open(DB_NAME, VERSION)` e `onupgradeneeded` para migrações. A versão atual é 1. Futuras mudanças de esquema devem incrementar a versão, migrar dados existentes de modo não destrutivo e acrescentar uma migração explícita de backups antigos antes da validação. Não basta trocar a constante de versão para tornar backups anteriores compatíveis.
+As versões são independentes:
 
-Os textos personalizados são escapados antes de compor HTML. Não há `eval`, scripts de terceiros ou envio de dados pessoais. Uma gravação usa uma transação atômica dos cinco stores e uma fila de snapshots; a abordagem prioriza consistência para um diário pessoal de tamanho moderado.
+| Responsabilidade | Constante / valor |
+|---|---|
+| Aplicativo | `APP_VERSION = "2.0.0"` |
+| Programa | `PROGRAM_VERSION = "2.0.0"` |
+| Cache | `CACHE_VERSION = "v2.0.0"` |
+| Schema IndexedDB | `DB_SCHEMA_VERSION = 1` |
+| Formato de backup | `BACKUP_VERSION = 2`, aceita 1 e 2 |
+
+O banco usa `indexedDB.open(DB_NAME, DB_SCHEMA_VERSION)` e `onupgradeneeded`.
+Não houve mudança estrutural, portanto não há aumento de schema. Campos novos são
+opcionais e validados de forma retrocompatível. Futuras alterações estruturais
+precisam de upgrade não destrutivo e tratamento explícito de backups anteriores.
+
+Os textos personalizados são escapados antes de compor HTML. Não há `eval`, scripts de terceiros ou envio de dados pessoais. Uma gravação compara a base lida com a base persistida dentro de uma transação atômica, escreve somente diferenças nos cinco stores e usa uma fila de snapshots; a abordagem prioriza consistência para um diário pessoal de tamanho moderado.
 
 ## Verificação
 

@@ -1243,7 +1243,7 @@
           </div>
           <strong>Seu treino. Seus dados.</strong>Privado, direto no
           dispositivo.
-          <div style="margin-top: 22px; color: #5f6c5d">FORGE / V1.0</div>
+          <div style="margin-top: 22px; color: #5f6c5d">FORGE / V2.0.0</div>
         </div>
       </aside>
       <main class="main">
@@ -1274,10 +1274,15 @@
       accept=".json,application/json"
       hidden
     />
+    <script src="./program-v2.js"></script>
+    <script src="./intervals.js"></script>
+    <script src="./validation-v2.js"></script>
     <script>
       "use strict";
-      // FORGE v1. All personal records stay in IndexedDB. No network API or telemetry.
-      const VERSION = 1,
+      // FORGE v2.0.0. All personal records stay in IndexedDB. No network API or telemetry.
+      const APP_VERSION = "2.0.0",
+        DB_SCHEMA_VERSION = 1,
+        BACKUP_VERSION = 2,
         DB_NAME = "forge-training-log",
         STORES = ["exercises", "plans", "sessions", "measures", "settings"];
       const DAYS = [
@@ -1291,6 +1296,7 @@
       ];
       const TYPES = {
         strength: "Musculação",
+        power: "Explosão / saltos",
         calisthenics: "Calistenia",
         isometric: "Isometria",
         running: "Corrida / caminhada",
@@ -1384,7 +1390,7 @@
           String(s % 60).padStart(2, "0")
         );
       };
-      let recoveryData = null;
+      let recoveryData = null, persistedData = null, databaseBusy = false;
       let db,
         data = {
           exercises: [],
@@ -1423,7 +1429,7 @@
       const getPlan = (day) =>
         data.plans.find((p) => p.id === prefs().schedule[day]);
       const getEx = (id) => data.exercises.find((e) => e.id === id);
-      function defaults() {
+      function legacyDefaults() {
         let exercises = [],
           plans = [];
         const add = (day, name, subtitle, items) => {
@@ -1584,7 +1590,7 @@
       // Versioned stores allow additive migrations in future versions. A save is one atomic transaction.
       function openDB() {
         return new Promise((resolve, reject) => {
-          const req = indexedDB.open(DB_NAME, VERSION);
+          const req = indexedDB.open(DB_NAME, DB_SCHEMA_VERSION);
           req.onupgradeneeded = () => {
             for (const name of STORES)
               if (!req.result.objectStoreNames.contains(name))
@@ -1630,8 +1636,8 @@
         $("#save-status").innerHTML =
           `<span class="dot" style="${storageFailed ? "background:var(--red)" : ""}"></span>${esc(text || (navigator.onLine ? "Salvo neste dispositivo" : "Offline · salvo no dispositivo"))}`;
       }
-      function persist() {
-        const snapshot = clone(data);
+      function persist(candidate = data) {
+        const snapshot = clone(candidate);
         updateSaveStatus("Salvando…");
         saveChain = saveChain
           .catch(() => {})
@@ -1654,12 +1660,38 @@
                 let tx;
                 try {
                   tx = db.transaction(STORES, "readwrite");
+                  // Compare inside the same readwrite transaction: stale tabs cannot overwrite newer data.
+                  let pending = STORES.length, disk = {}, conflict = null;
+                  const sameRecords = (a, b) => {
+                    if (a.length !== b.length) return false;
+                    const byId = new Map(b.map(x => [x.id, JSON.stringify(x)]));
+                    return a.every(x => byId.get(x.id) === JSON.stringify(x));
+                  };
                   for (const name of STORES) {
-                    const store = tx.objectStore(name);
-                    store.clear();
-                    for (const record of snapshot[name]) store.put(record);
+                    const request = tx.objectStore(name).getAll();
+                    request.onsuccess = () => {
+                      disk[name] = request.result;
+                      if (--pending) return;
+                      if (!persistedData || STORES.some(key => !sameRecords(disk[key], persistedData[key]))) {
+                        conflict = new Error("A base mudou em outra aba. Recarregue antes de continuar.");
+                        tabConflict = true;
+                        tx.abort(); return;
+                      }
+                      try { for (const key of STORES) {
+                        const store = tx.objectStore(key), before = new Map(disk[key].map(x => [x.id, x]));
+                        const after = new Map(snapshot[key].map(x => [x.id, x]));
+                        // Deletions occur only for explicit user edits/imports, never for the V2 migration.
+                        for (const id of before.keys()) if (!after.has(id)) store.delete(id);
+                        for (const record of after.values())
+                          if (JSON.stringify(before.get(record.id)) !== JSON.stringify(record)) store.put(record);
+                      } } catch (error) {
+                        conflict = error;
+                        try { tx.abort(); } catch { /* already aborted */ }
+                      }
+                    };
                   }
                   tx.oncomplete = () => {
+                    persistedData = clone(snapshot);
                     storageFailed = false;
                     $("#storage-error").classList.add("hidden");
                     updateSaveStatus();
@@ -1668,7 +1700,7 @@
                   };
                   tx.onerror = () => reject(tx.error);
                   tx.onabort = () =>
-                    reject(tx.error || new Error("Transação interrompida"));
+                    reject(conflict || tx.error || new Error("Transação interrompida"));
                 } catch (e) {
                   reject(e);
                 }
@@ -1683,6 +1715,19 @@
             return false;
           });
         return saveChain;
+      }
+      async function replaceData(candidate) {
+        if (databaseBusy) return false;
+        databaseBusy = true;
+        $("#app").inert = true; $("#modal").inert = true;
+        try {
+          const ok = await persist(candidate);
+          if (ok) data = candidate;
+          return ok;
+        } finally {
+          databaseBusy = false;
+          $("#app").inert = false; $("#modal").inert = false;
+        }
       }
       let channel = null,
         tabId = uid();
@@ -1802,12 +1847,12 @@
               day: "2-digit",
               month: "long",
             }),
-            "Um dia mais forte.",
+            p.kind === "recovery" ? "Recuperar também é progresso." : "Um dia mais forte.",
             doneToday.length
               ? "Treino registrado. Cada sessão constrói o próximo passo."
-              : "O próximo passo começa com você.",
+              : p.kind === "recovery" ? "Dia de recuperação. Sem metas obrigatórias de desempenho." : "O próximo passo começa com você.",
           ) +
-          `<div class="layout"><div class="primary-col"><section class="card hero"><div class="row between"><span class="pill green"><span class="dot"></span>${dayIndex(d) === 6 ? "RECUPERAÇÃO ATIVA" : "TREINO DO DIA"}</span><button class="iconbtn" data-action="edit-plan" data-id="${esc(p.id)}" aria-label="Editar treino do dia">${icon("edit")}</button></div><h2>${esc(p.name)}</h2><p class="hero-sub">${esc(p.subtitle)}</p><div class="hero-bottom row between"><div class="hero-details"><span>${icon("dumbbell")}${p.items.length} exercícios</span><span>${icon("flag")}${plannedSetCount(p)} séries / etapas</span></div><button class="btn primary" data-action="start" data-id="${esc(p.id)}">${icon("play")}Iniciar treino</button></div></section><div class="row between section-label"><h2>Seu roteiro de hoje</h2><span class="small muted">${String(p.items.length).padStart(2, "0")} EXERCÍCIOS</span></div><div class="exercise-list">${previewItems(p)}</div></div><aside class="stack"><section class="card"><div class="row between"><h2 class="aside-title">Nesta semana</h2>${icon("calendar")}</div><div class="weekdays">${weekDates()
+          `<div class="layout"><div class="primary-col"><section class="card hero"><div class="row between"><span class="pill green"><span class="dot"></span>${p.kind === "recovery" || dayIndex(d) === 6 ? "RECUPERAÇÃO ATIVA" : "TREINO DO DIA"}</span><button class="iconbtn" data-action="edit-plan" data-id="${esc(p.id)}" aria-label="Editar treino do dia">${icon("edit")}</button></div><h2>${esc(p.name)}</h2><p class="hero-sub">${esc(p.subtitle)}</p>${planContext(p)}<div class="hero-bottom row between"><div class="hero-details"><span>${icon("dumbbell")}${p.items.length} exercícios</span><span>${icon("flag")}${plannedSetCount(p)} séries / etapas</span></div><button class="btn primary" data-action="start" data-id="${esc(p.id)}">${icon("play")}${p.kind === "recovery" ? "Registrar recuperação" : "Iniciar treino"}</button></div></section><button class="btn full" style="margin-top:16px" data-action="start" data-id="plan-v2-walk">${icon("plus")}Caminhada independente</button><div class="row between section-label"><h2>Seu roteiro de hoje</h2><span class="small muted">${String(p.items.length).padStart(2, "0")} EXERCÍCIOS</span></div><div class="exercise-list">${previewItems(p)}</div></div><aside class="stack"><section class="card"><div class="row between"><h2 class="aside-title">Nesta semana</h2>${icon("calendar")}</div><div class="weekdays">${weekDates()
             .map(
               (d, i) =>
                 `<div class="weekday ${localDate(d) === localDate() ? "today" : ""} ${completed().some((s) => s.localDate === localDate(d)) ? "done" : ""}"><span>${DAYS[i].slice(0, 3).toUpperCase()}</span><b>${d.getDate()}</b></div>`,
@@ -1822,7 +1867,7 @@
           p.items
             .map((item, i) => {
               let e = getEx(item.exerciseId);
-              return `<div class="exercise-preview"><div class="ex-number">${String(i + 1).padStart(2, "0")}</div><div><h3>${esc(e.name)}</h3><p>${item.sets > 1 ? item.sets + " × " : ""}${esc(item.target)}</p></div><span class="ex-end">${item.rest ? item.rest + " s descanso" : esc(TYPES[e.type])}</span></div>`;
+              return `${stageHeading(p.items, i)}<div class="exercise-preview"><div class="ex-number">${String(i + 1).padStart(2, "0")}</div><div><h3>${esc(e.name)}</h3><p>${item.sets > 1 ? item.sets + " × " : ""}${esc(item.target)}${item.superset ? " · supersérie " + esc(item.superset) + " opcional" : ""}</p>${item.cue ? `<p>${esc(item.cue)}</p>` : ""}</div><span class="ex-end">${item.rest ? item.rest + " s descanso" : esc(TYPES[e.type])}</span></div>`;
             })
             .join("") ||
           '<div class="empty"><p>Adicione exercícios em Editar treino.</p></div>'
@@ -1842,7 +1887,7 @@
                 sessions = completed().filter(
                   (s) => s.localDate === localDate(d),
                 );
-              return `<section class="card day-card ${localDate(d) === localDate() ? "is-today" : ""}"><div class="row between"><span class="eyebrow ${localDate(d) === localDate() ? "lime" : "muted"}">${DAYS[i]} ${localDate(d) === localDate() ? "· HOJE" : ""}</span><span class="day-date">${shortDate(localDate(d))}</span></div><h3>${esc(p.name)}</h3><p>${esc(p.subtitle)}<br>${p.items.length} exercícios · ${plannedSetCount(p)} séries / etapas</p>${sessions.length ? `<span class="pill green" style="margin-bottom:12px">${icon("check")}${sessions.length} sessão(ões) registrada(s)</span>` : ""}<div class="row wrap"><button class="btn small" data-action="plan-detail" data-id="${esc(p.id)}">Ver treino ${icon("arrow")}</button><button class="iconbtn" data-action="edit-plan" data-id="${esc(p.id)}" aria-label="Editar ${esc(p.name)}">${icon("edit")}</button></div></section>`;
+              return `<section class="card day-card ${localDate(d) === localDate() ? "is-today" : ""}"><div class="row between"><span class="eyebrow ${localDate(d) === localDate() ? "lime" : "muted"}">${DAYS[i]} ${localDate(d) === localDate() ? "· HOJE" : ""}</span><span class="day-date">${shortDate(localDate(d))}</span></div><h3>${esc(p.name)}</h3><p>${esc(p.subtitle)}${p.durationEstimate ? "<br>Estimativa: " + esc(p.durationEstimate) : ""}<br>${p.items.length} exercícios · ${plannedSetCount(p)} séries / etapas</p>${sessions.length ? `<span class="pill green" style="margin-bottom:12px">${icon("check")}${sessions.length} sessão(ões) registrada(s)</span>` : ""}<div class="row wrap"><button class="btn small" data-action="plan-detail" data-id="${esc(p.id)}">Ver treino ${icon("arrow")}</button><button class="iconbtn" data-action="edit-plan" data-id="${esc(p.id)}" aria-label="Editar ${esc(p.name)}">${icon("edit")}</button></div></section>`;
             })
             .join(
               "",
@@ -1853,10 +1898,18 @@
         let e = getEx(item.exerciseId);
         return {
           ...clone(e),
+          // Reused cardio IDs retain history, but the new session follows its own protocol.
+          instructions: item.intervalKind ? (item.cue || "") : e.instructions,
           exerciseId: e.id,
           id: uid(),
           target: item.target,
           rest: item.rest,
+          stage: item.stage || "",
+          cue: item.cue || "",
+          superset: item.superset || "",
+          supersetRest: item.supersetRest ?? 60,
+          intervalKind: item.intervalKind || "",
+          activityKind: item.activityKind || "",
           skipped: false,
           notes: "",
           loadMode: "additional",
@@ -1877,6 +1930,7 @@
         };
       }
       async function startSession(id) {
+        if (databaseBusy || storageFailed || recoveryData || tabConflict) { toast("Resolva o aviso de armazenamento antes de iniciar."); return; }
         if (active()) {
           page = "today";
           render();
@@ -1884,7 +1938,7 @@
           return;
         }
         let p = data.plans.find((x) => x.id === id);
-        if (!p.items.length) {
+        if (!p || !p.items.length) {
           toast("Adicione um exercício antes de iniciar.");
           return;
         }
@@ -1898,6 +1952,11 @@
           pausedAt: null,
           pausedMs: 0,
           status: "active",
+          kind: p.kind || "",
+          programId: p.programId || "",
+          guidance: p.guidance || "",
+          durationEstimate: p.durationEstimate || "",
+          supersetsEnabled: false,
           notes: "",
           exercises: p.items.map(sessionExercise),
         });
@@ -1950,15 +2009,15 @@
             unit() === "lb" ? 4409 : 2000,
             "any",
           ]);
-        if (["strength", "calisthenics"].includes(e.type))
+        if (["strength", "calisthenics", "power"].includes(e.type))
           fields.push(["reps", "Reps", 0, 1000, 1]);
-        if (!["strength", "calisthenics"].includes(e.type))
+        if (!["strength", "calisthenics", "power"].includes(e.type))
           fields.push([
             "durationSec",
             e.type === "isometric" ? "Segundos" : "Minutos",
             0,
             1440,
-            e.type === "isometric" ? 1 : 0.5,
+            e.type === "isometric" ? 1 : e.intervalTimer ? "any" : 0.5,
           ]);
         if (["running", "swimming"].includes(e.type))
           fields.push([
@@ -1981,7 +2040,7 @@
       function exerciseCard(e, session, index, editing = false) {
         let fields = fieldsFor(e),
           last = lastExercise(e, session);
-        return `<section class="card workout-card ${e.skipped ? "skipped" : ""}" data-excard="${esc(e.id)}"><div class="row between ex-title"><div class="row"><span class="ex-number">${String(index + 1).padStart(2, "0")}</span><div><h3>${esc(e.name)}</h3><p class="small muted">${esc(e.target)}${e.rest ? " · " + e.rest + " s descanso" : ""}</p></div></div><button class="iconbtn" data-action="exercise-menu" data-session="${esc(session.id)}" data-id="${esc(e.id)}" aria-label="Opções de ${esc(e.name)}">•••</button></div>${
+        return `${stageHeading(session.exercises, index)}<section class="card workout-card ${e.skipped ? "skipped" : ""}" data-excard="${esc(e.id)}"><div class="row between ex-title"><div class="row"><span class="ex-number">${String(index + 1).padStart(2, "0")}</span><div><h3>${esc(e.name)}</h3><p class="small muted">${esc(e.target)}${e.rest ? " · " + e.rest + " s descanso" : ""}</p></div></div><button class="iconbtn" data-action="exercise-menu" data-session="${esc(session.id)}" data-id="${esc(e.id)}" aria-label="Opções de ${esc(e.name)}">•••</button></div>${
           last
             ? `<div class="last-record">Última vez · ${shortDate(last.date)}: ${esc(
                 last.ex.sets
@@ -1990,7 +2049,7 @@
                   .join(" / "),
               )}</div>`
             : '<div class="last-record">Primeiro registro. Encontre seu ponto de partida.</div>'
-        }${
+        }${e.cue ? `<p class="small muted" style="margin-bottom:12px">${esc(e.cue)}</p>` : ""}${e.superset ? `<p class="small lime">Supersérie ${esc(e.superset)} · opcional · ${e.supersetRest ?? 60}s após ambos (referência 60–90s)</p>` : ""}${intervalPanel(e, session)}${footballFields(e, session)}${
           e.skipped
             ? '<span class="pill">Exercício pulado · registros preservados</span>'
             : `<div class="set-head" style="--cols:${fields.length}"><span>Série</span>${fields.map((f) => `<span style="text-align:center">${f[1]}</span>`).join("")}<span class="sr-only">Concluir</span></div>${e.sets
@@ -2006,7 +2065,7 @@
                                 ? ""
                                 : Math.round((s[key] / 60) * 100) / 100
                               : (s[key] ?? "");
-                        return `<input type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" value="${v}" placeholder="—" aria-label="${esc(e.name)}, série ${i + 1}, ${label}" data-session="${esc(session.id)}" data-ex="${esc(e.id)}" data-set="${esc(s.id)}" data-key="${key}">`;
+                        return `<input type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" value="${v}" ${key === "durationSec" && e.intervalTimer ? "readonly" : ""} placeholder="—" aria-label="${esc(e.name)}, série ${i + 1}, ${label}" data-session="${esc(session.id)}" data-ex="${esc(e.id)}" data-set="${esc(s.id)}" data-key="${key}">`;
                       })
                       .join(
                         "",
@@ -2026,7 +2085,7 @@
             esc(s.name),
             "Um movimento de cada vez.",
           ) +
-          `<div class="workout-header row between"><div><div class="eyebrow lime">${s.pausedAt ? "PAUSADO" : "EM ANDAMENTO"}</div><div class="clock" data-clock="${esc(s.id)}">${timeFmt(elapsed(s))}</div></div><div class="row"><button class="iconbtn" data-action="pause" aria-label="${s.pausedAt ? "Retomar treino" : "Pausar treino"}">${icon(s.pausedAt ? "play" : "pause")}</button><button class="btn primary" data-action="finish">Finalizar ${icon("check")}</button></div></div><div class="row between small muted"><span id="session-progress">${n} de ${total} séries / etapas concluídas</span><button class="small" data-action="rest-settings">${icon("clock")} Descanso</button></div><div class="progressbar"><i id="session-progressbar" style="width:${total ? (n / total) * 100 : 0}%"></i></div><div id="session-exercises">${s.exercises.map((e, i) => exerciseCard(e, s, i)).join("")}</div><button class="btn full" data-action="add-session-exercise" data-id="${esc(s.id)}">${icon("plus")}Adicionar exercício</button><div class="card" style="margin-top:20px"><label class="field"><span>Notas do treino</span><textarea data-session="${esc(s.id)}" data-sessionkey="notes" maxlength="4000" placeholder="Como você se sentiu hoje?">${esc(s.notes)}</textarea></label></div><div class="row between" style="margin-top:20px"><span class="small muted">Salvamento automático</span><button class="small" style="color:var(--red)" data-action="discard">Descartar treino</button></div>`
+          `<div class="workout-header row between"><div><div class="eyebrow lime">${s.pausedAt ? "PAUSADO" : "EM ANDAMENTO"}</div><div class="clock" data-clock="${esc(s.id)}">${timeFmt(elapsed(s))}</div></div><div class="row"><button class="iconbtn" data-action="pause" aria-label="${s.pausedAt ? "Retomar treino" : "Pausar treino"}">${icon(s.pausedAt ? "play" : "pause")}</button><button class="btn primary" data-action="finish">Finalizar ${icon("check")}</button></div></div><div class="row between small muted"><span id="session-progress">${s.kind === "recovery" ? `${n} atividades registradas · roteiro opcional` : `${n} de ${total} séries / etapas concluídas`}</span><button class="small" data-action="rest-settings">${icon("clock")} Descanso</button></div><div class="progressbar"><i id="session-progressbar" style="width:${total ? (n / total) * 100 : 0}%"></i></div>${planContext(s)}${s.exercises.some(e => e.superset) ? `<label class="row small" style="margin-bottom:16px"><input type="checkbox" data-supersets="${esc(s.id)}" ${s.supersetsEnabled ? "checked" : ""}>Usar superséries opcionais · descanso após completar ambos os exercícios</label>` : ""}<div id="session-exercises">${s.exercises.map((e, i) => exerciseCard(e, s, i)).join("")}</div><button class="btn full" data-action="add-session-exercise" data-id="${esc(s.id)}">${icon("plus")}Adicionar exercício</button><div class="card" style="margin-top:20px"><label class="field"><span>Notas do treino</span><textarea data-session="${esc(s.id)}" data-sessionkey="notes" maxlength="4000" placeholder="Como você se sentiu hoje?">${esc(s.notes)}</textarea></label></div><div class="row between" style="margin-top:20px"><span class="small muted">Salvamento automático</span><button class="small" style="color:var(--red)" data-action="discard">Descartar treino</button></div>`
         );
       }
       function refreshSessionView() {
@@ -2062,7 +2121,7 @@
               x.startedAt < s.startedAt,
           ),
           volume = sessionVolume(s);
-        return `<p class="small muted" style="margin-bottom:20px">${longDate(s.localDate)}</p><div class="metrics">${metric(timeFmt(elapsed(s)), "Duração")}${metric(s.exercises.filter(exDone).length, "Exercícios com registros")}${metric(setsDone(s).length, "Séries / etapas")}${metric(weightText(volume), "Volume registrado")}</div>${previous ? `<p class="small muted" style="margin:16px 0">Comparação com ${shortDate(previous.localDate)}: ${volume - sessionVolume(previous) >= 0 ? "+" : ""}${weightText(volume - sessionVolume(previous))} de volume; ${fmt((elapsed(s) - elapsed(previous)) / 60000)} min de diferença.</p>` : ""}<div class="rule"></div>${s.exercises.map((e) => `<div style="margin-bottom:18px"><h3>${esc(e.name)} ${e.skipped ? '<span class="small muted">· pulado</span>' : ""}</h3><p class="small muted">Meta: ${esc(e.target)}</p>${e.sets.map((x, i) => `<div class="small" style="padding:5px 0;color:${x.done ? "#c7dda9" : "#929c92"}">${x.done ? "✓" : "○"} ${i + 1}. ${esc(setSummary(e, x))}</div>`).join("")}${e.style ? `<p class="small muted">Estilo: ${esc(e.style)}</p>` : ""}${e.intervals ? `<p class="small muted">Intervalos: ${esc(e.intervals)}</p>` : ""}${e.speed != null ? `<p class="small muted">Velocidade: ${fmt(e.speed, 1)} km/h</p>` : ""}${e.bodyWeight != null ? `<p class="small muted">Peso corporal: ${weightText(e.bodyWeight)}</p>` : ""}${e.notes ? `<p class="small muted">${esc(e.notes)}</p>` : ""}</div>`).join("")}${s.notes ? `<div class="card small">${esc(s.notes)}</div>` : ""}<p class="small muted" style="margin-top:18px">Volume: carga × repetições das séries concluídas. Assistência e peso corporal não são somados; lados e halteres não são duplicados automaticamente.</p>`;
+        return `<p class="small muted" style="margin-bottom:20px">${longDate(s.localDate)}</p><div class="metrics">${metric(timeFmt(elapsed(s)), "Duração")}${metric(s.exercises.filter(exDone).length, "Exercícios com registros")}${metric(setsDone(s).length, "Séries / etapas")}${metric(weightText(volume), "Volume registrado")}</div>${previous ? `<p class="small muted" style="margin:16px 0">Comparação com ${shortDate(previous.localDate)}: ${volume - sessionVolume(previous) >= 0 ? "+" : ""}${weightText(volume - sessionVolume(previous))} de volume; ${fmt((elapsed(s) - elapsed(previous)) / 60000)} min de diferença.</p>` : ""}<div class="rule"></div>${s.exercises.map((e) => `<div style="margin-bottom:18px"><h3>${esc(e.name)} ${e.skipped ? '<span class="small muted">· pulado</span>' : ""}</h3><p class="small muted">Meta: ${esc(e.target)}</p>${e.sets.map((x, i) => `<div class="small" style="padding:5px 0;color:${x.done ? "#c7dda9" : "#929c92"}">${x.done ? "✓" : "○"} ${i + 1}. ${esc(s.kind === "recovery" && !x.done ? "Opcional · sem registro" : setSummary(e, x))}</div>`).join("")}${e.style ? `<p class="small muted">Estilo: ${esc(e.style)}</p>` : ""}${e.intervals ? `<p class="small muted">Intervalos: ${esc(e.intervals)}</p>` : ""}${intervalSummary(e)}${e.performance != null ? `<p class="small muted">Desempenho: ${e.performance}/10</p>` : ""}${e.fatigue != null ? `<p class="small muted">Fadiga física: ${e.fatigue}/10</p>` : ""}${e.speed != null ? `<p class="small muted">Velocidade: ${fmt(e.speed, 1)} km/h</p>` : ""}${e.bodyWeight != null ? `<p class="small muted">Peso corporal: ${weightText(e.bodyWeight)}</p>` : ""}${e.notes ? `<p class="small muted">${esc(e.notes)}</p>` : ""}</div>`).join("")}${s.notes ? `<div class="card small">${esc(s.notes)}</div>` : ""}<p class="small muted" style="margin-top:18px">Volume: carga × repetições das séries concluídas. Assistência e peso corporal não são somados; lados e halteres não são duplicados automaticamente.</p>`;
       }
       function viewSession(id) {
         let s = data.sessions.find((x) => x.id === id);
@@ -2125,7 +2184,7 @@
                   : chartMetric === "reps"
                     ? x.reps
                     : chartMetric === "volume"
-                      ? e.loadMode !== "assistance" && x.load > 0 && x.reps > 0
+                      ? ["strength", "calisthenics"].includes(e.type) && e.loadMode !== "assistance" && x.load > 0 && x.reps > 0
                         ? x.load * x.reps
                         : null
                       : x.durationSec,
@@ -2192,7 +2251,7 @@
             "Sua evolução.",
             "Sem atalhos. Sem números inventados.",
           ) +
-          `<div class="metrics" style="margin-bottom:24px">${metric(thisWeek.length, "Sessões nesta semana", distinctWeek + " de 7 dias com atividade")}${metric(distinctMonth, "Dias ativos neste mês", "Até hoje: " + fmt((distinctMonth / now.getDate()) * 100) + "% dos dias")}${metric(weightText(sessions.reduce((a, s) => a + sessionVolume(s), 0)), "Volume acumulado")}${metric(sessions.length ? fmt(sessions.reduce((a, s) => a + elapsed(s), 0) / sessions.length / 60000) + " min" : "—", "Duração média")}${metric(fmt(cardio("running")) + " min", "Corrida / caminhada")}${metric(fmt(cardio("swimming")) + " / " + fmt(cardio("football")) + " min", "Natação / futebol")}</div><div class="stack"><section class="card"><div class="row between wrap"><h2>Por exercício</h2><span class="pill">Últimos 12 registros</span></div><div class="fields" style="margin-top:20px"><label class="field"><span>Exercício</span><select id="chart-exercise">${exIds.length ? exIds.map((id) => `<option value="${esc(id)}" ${chartExercise === id ? "selected" : ""}>${esc(getEx(id)?.name || sessions.flatMap((s) => s.exercises).find((e) => e.exerciseId === id)?.name)}</option>`).join("") : "<option>Nenhum registro ainda</option>"}</select></label><label class="field"><span>Indicador</span><select id="chart-metric">${[
+          weeklySports() + `<div class="metrics" style="margin-bottom:24px">${metric(thisWeek.length, "Sessões nesta semana", distinctWeek + " dias com atividade · descanso faz parte")}${metric(distinctMonth, "Dias ativos neste mês", "Recuperação planejada não é treino incompleto")}${metric(weightText(sessions.reduce((a, s) => a + sessionVolume(s), 0)), "Volume acumulado")}${metric(sessions.length ? fmt(sessions.reduce((a, s) => a + elapsed(s), 0) / sessions.length / 60000) + " min" : "—", "Duração média")}${metric(fmt(cardio("running")) + " min", "Corrida / caminhada")}${metric(fmt(cardio("swimming")) + " / " + fmt(cardio("football")) + " min", "Natação / futebol")}</div><div class="stack"><section class="card"><div class="row between wrap"><h2>Por exercício</h2><span class="pill">Últimos 12 registros</span></div><div class="fields" style="margin-top:20px"><label class="field"><span>Exercício</span><select id="chart-exercise">${exIds.length ? exIds.map((id) => `<option value="${esc(id)}" ${chartExercise === id ? "selected" : ""}>${esc(getEx(id)?.name || sessions.flatMap((s) => s.exercises).find((e) => e.exerciseId === id)?.name)}</option>`).join("") : "<option>Nenhum registro ainda</option>"}</select></label><label class="field"><span>Indicador</span><select id="chart-metric">${[
             ["load", "Maior carga (" + unit() + ")"],
             ["reps", "Máximo de repetições"],
             ["volume", "Volume (" + unit() + ")"],
@@ -2224,7 +2283,7 @@
             "Ajustes.",
             "Uma rotina que se adapta a você.",
           ) +
-          `<div class="stack"><section class="card"><h2>Seu treino</h2><div class="settings-row"><div><h3>Exercícios</h3><p>Crie movimentos e ajuste o tipo de registro.</p></div><button class="btn small" data-action="library">Abrir biblioteca ${icon("arrow")}</button></div><div class="settings-row"><div><h3>Planos e programação</h3><p>Personalize treinos e escolha o plano de cada dia.</p></div><button class="btn small" data-action="manage-plans">Organizar semana ${icon("calendar")}</button></div><div class="settings-row"><div><h3>Peso corporal</h3><p>Acompanhe suas medidas ao longo do tempo.</p></div><button class="btn small" data-action="add-measure">${icon("plus")}Registrar</button></div></section><section class="card"><h2>Preferências</h2><label class="settings-row"><span><strong>Unidade de carga</strong><p>Os dados são armazenados em kg e convertidos na exibição.</p></span><select id="pref-unit"><option value="kg" ${unit() === "kg" ? "selected" : ""}>Quilogramas (kg)</option><option value="lb" ${unit() === "lb" ? "selected" : ""}>Libras (lb)</option></select></label><label class="settings-row"><span><strong>Descanso padrão</strong><p>Usado em novos exercícios. Cada exercício pode ter seu próprio descanso.</p></span><input aria-label="Descanso padrão em segundos" id="pref-rest" type="number" min="0" max="3600" step="5" value="${prefs().defaultRest}"></label><label class="settings-row"><span><strong>Descanso automático</strong><p>Iniciar cronômetro ao concluir uma série.</p></span><input id="pref-autorest" type="checkbox" ${prefs().autoRest ? "checked" : ""}></label></section><section class="card"><h2>Seus dados, sob seu controle</h2><p class="small muted" style="margin:12px 0 20px">Os registros ficam apenas neste navegador e não são sincronizados entre dispositivos. Limpar dados do navegador, remover o app ou trocar de aparelho pode apagar seu histórico. O iOS pode liberar armazenamento local; não há garantia de permanência.</p><div class="row wrap"><button class="btn" data-action="export">${icon("download")}Exportar backup</button><button class="btn" data-action="import">${icon("upload")}Importar JSON</button></div><div class="settings-row"><div><h3>Armazenamento local</h3><p id="storage-info">${data.sessions.length} sessões · ${data.exercises.length} exercícios · ${data.measures.length} medidas</p></div><button class="btn small" data-action="storage">Ver armazenamento</button></div><div class="settings-row"><div><h3>Rotina original</h3><p>Restaura os sete planos iniciais e preserva o histórico e seus exercícios personalizados.</p></div><button class="btn small" data-action="restore">Restaurar</button></div><div class="settings-row"><div><h3>Apagar dados do dispositivo</h3><p>Remove sessões, medidas e personalizações. Exporte um backup antes.</p></div><button class="btn small danger" data-action="clear-data">Apagar dados</button></div></section><section class="card"><div class="row">${icon("bolt")}<h2>Pronto para ir com você</h2></div><p class="small muted" style="margin-top:14px">No Safari do iPhone, toque em Compartilhar → Adicionar à Tela de Início. Abra o app conectado uma vez e espere a confirmação de disponibilidade offline.</p><p class="small muted" style="margin-top:12px" id="pwa-state">${navigator.serviceWorker?.controller ? "App controlado pelo Service Worker." : "O cache offline será preparado em HTTPS ou localhost."}</p><button class="small lime" data-action="check-update" style="margin-top:10px">Verificar atualização</button></section></div>`
+          programSettings() + `<div class="stack"><section class="card"><h2>Seu treino</h2><div class="settings-row"><div><h3>Exercícios</h3><p>Crie movimentos e ajuste o tipo de registro.</p></div><button class="btn small" data-action="library">Abrir biblioteca ${icon("arrow")}</button></div><div class="settings-row"><div><h3>Planos e programação</h3><p>Personalize treinos e escolha o plano de cada dia.</p></div><button class="btn small" data-action="manage-plans">Organizar semana ${icon("calendar")}</button></div><div class="settings-row"><div><h3>Peso corporal</h3><p>Acompanhe suas medidas ao longo do tempo.</p></div><button class="btn small" data-action="add-measure">${icon("plus")}Registrar</button></div></section><section class="card"><h2>Preferências</h2><label class="settings-row"><span><strong>Unidade de carga</strong><p>Os dados são armazenados em kg e convertidos na exibição.</p></span><select id="pref-unit"><option value="kg" ${unit() === "kg" ? "selected" : ""}>Quilogramas (kg)</option><option value="lb" ${unit() === "lb" ? "selected" : ""}>Libras (lb)</option></select></label><label class="settings-row"><span><strong>Descanso padrão</strong><p>Usado em novos exercícios. Cada exercício pode ter seu próprio descanso.</p></span><input aria-label="Descanso padrão em segundos" id="pref-rest" type="number" min="0" max="3600" step="5" value="${prefs().defaultRest}"></label><label class="settings-row"><span><strong>Descanso automático</strong><p>Iniciar cronômetro ao concluir uma série.</p></span><input id="pref-autorest" type="checkbox" ${prefs().autoRest ? "checked" : ""}></label></section><section class="card"><h2>Seus dados, sob seu controle</h2><p class="small muted" style="margin:12px 0 20px">Os registros ficam apenas neste navegador e não são sincronizados entre dispositivos. Limpar dados do navegador, remover o app ou trocar de aparelho pode apagar seu histórico. O iOS pode liberar armazenamento local; não há garantia de permanência.</p><div class="row wrap"><button class="btn" data-action="export">${icon("download")}Exportar backup</button><button class="btn" data-action="import">${icon("upload")}Importar JSON</button></div><div class="settings-row"><div><h3>Armazenamento local</h3><p id="storage-info">${data.sessions.length} sessões · ${data.exercises.length} exercícios · ${data.measures.length} medidas</p></div><button class="btn small" data-action="storage">Ver armazenamento</button></div><div class="settings-row"><div><h3>Rotina original</h3><p>Repõe os padrões da V1 mediante confirmação. Para preservar suas edições, alterne o programa acima.</p></div><button class="btn small" data-action="restore">Restaurar</button></div><div class="settings-row"><div><h3>Apagar dados do dispositivo</h3><p>Remove sessões, medidas e personalizações. Exporte um backup antes.</p></div><button class="btn small danger" data-action="clear-data">Apagar dados</button></div></section><section class="card"><div class="row">${icon("bolt")}<h2>Pronto para ir com você</h2></div><p class="small muted" style="margin-top:14px">No Safari do iPhone, toque em Compartilhar → Adicionar à Tela de Início. Abra o app conectado uma vez e espere a confirmação de disponibilidade offline.</p><p class="small muted" style="margin-top:12px" id="pwa-state">${navigator.serviceWorker?.controller ? "App controlado pelo Service Worker." : "O cache offline será preparado em HTTPS ou localhost."}</p><button class="small lime" data-action="check-update" style="margin-top:10px">Verificar atualização</button></section></div>`
         );
       }
       function library() {
@@ -2293,6 +2352,9 @@
             }
             if (id) Object.assign(getEx(id), record);
             else data.exercises.push(record);
+            if (record.type !== "running") data.plans.forEach(p => p.items.forEach(item => {
+              if (item.exerciseId === record.id && item.intervalKind) { item.intervalKind = ""; item.activityKind = ""; }
+            }));
             await persist();
             library();
             render();
@@ -2323,7 +2385,7 @@
           let item = planDraft.items.find((i) => i.id === el.dataset.planItem);
           if (item)
             item[el.dataset.field] =
-              el.dataset.field === "target" ? el.value : Number(el.value);
+              ["target", "stage", "cue", "superset"].includes(el.dataset.field) ? el.value : Number(el.value);
         });
       }
       function renderPlanEditor() {
@@ -2332,7 +2394,7 @@
           `<form id="plan-form" class="stack"><label class="field"><span>Nome do treino</span><input id="plan-name" required maxlength="150" value="${esc(planDraft.name)}"></label><label class="field"><span>Descrição</span><input id="plan-subtitle" maxlength="250" value="${esc(planDraft.subtitle)}"></label>${planDraft.items
             .map((item, i) => {
               let e = getEx(item.exerciseId);
-              return `<div class="card" style="padding:14px"><div class="list-item" style="padding-top:0"><div class="name">${i + 1}. ${esc(e.name)}</div><div class="actions"><button type="button" class="iconbtn" data-action="plan-up" data-id="${esc(item.id)}" ${i === 0 ? "disabled" : ""} aria-label="Mover ${esc(e.name)} para cima">${icon("up")}</button><button type="button" class="iconbtn" data-action="plan-down" data-id="${esc(item.id)}" ${i === planDraft.items.length - 1 ? "disabled" : ""} aria-label="Mover ${esc(e.name)} para baixo">${icon("down")}</button><button type="button" class="iconbtn" data-action="plan-remove" data-id="${esc(item.id)}" aria-label="Remover ${esc(e.name)}">${icon("trash")}</button></div></div><div class="fields" style="margin-top:12px"><label class="field"><span>Séries / etapas</span><input type="number" min="1" max="50" step="1" required data-plan-item="${esc(item.id)}" data-field="sets" value="${item.sets}"></label><label class="field"><span>Descanso (segundos)</span><input type="number" min="0" max="3600" step="1" required data-plan-item="${esc(item.id)}" data-field="rest" value="${item.rest}"></label><label class="field full"><span>Meta (reps, tempo ou intervalos)</span><input maxlength="250" data-plan-item="${esc(item.id)}" data-field="target" value="${esc(item.target)}"></label></div></div>`;
+              return `<div class="card" style="padding:14px"><div class="list-item" style="padding-top:0"><div class="name">${i + 1}. ${esc(e.name)}</div><div class="actions"><button type="button" class="iconbtn" data-action="plan-up" data-id="${esc(item.id)}" ${i === 0 ? "disabled" : ""} aria-label="Mover ${esc(e.name)} para cima">${icon("up")}</button><button type="button" class="iconbtn" data-action="plan-down" data-id="${esc(item.id)}" ${i === planDraft.items.length - 1 ? "disabled" : ""} aria-label="Mover ${esc(e.name)} para baixo">${icon("down")}</button><button type="button" class="iconbtn" data-action="plan-remove" data-id="${esc(item.id)}" aria-label="Remover ${esc(e.name)}">${icon("trash")}</button></div></div><div class="fields" style="margin-top:12px"><label class="field"><span>Séries / etapas</span><input type="number" min="1" max="50" step="1" required data-plan-item="${esc(item.id)}" data-field="sets" value="${item.sets}"></label><label class="field"><span>Descanso (segundos)</span><input type="number" min="0" max="3600" step="1" required data-plan-item="${esc(item.id)}" data-field="rest" value="${item.rest}"></label><label class="field full"><span>Meta (reps, tempo ou intervalos)</span><input maxlength="250" data-plan-item="${esc(item.id)}" data-field="target" value="${esc(item.target)}"></label><label class="field"><span>Etapa</span><select data-plan-item="${esc(item.id)}" data-field="stage">${STAGES.map(stage => `<option value="${stage}" ${item.stage === stage ? "selected" : ""}>${stage || "Sem grupo"}</option>`).join("")}</select></label><label class="field"><span>Supersérie opcional (grupo)</span><input maxlength="20" data-plan-item="${esc(item.id)}" data-field="superset" value="${esc(item.superset || "")}" placeholder="A, B…"></label><label class="field"><span>Descanso após o par (s)</span><input type="number" min="0" max="3600" required data-plan-item="${esc(item.id)}" data-field="supersetRest" value="${item.supersetRest ?? 60}"></label><label class="field full"><span>Orientação contextual</span><textarea maxlength="4000" data-plan-item="${esc(item.id)}" data-field="cue">${esc(item.cue || "")}</textarea></label></div></div>`;
             })
             .join(
               "",
@@ -2360,6 +2422,9 @@
         let s = data.sessions.find((s) => s.id === sessionId),
           e = s.exercises.find((e) => e.id === exId),
           i = s.exercises.indexOf(e);
+        if (e.intervalTimer && ["running", "paused"].includes(e.intervalTimer.status)) {
+          toast("Encerre os intervalos antes de ajustar este exercício."); return;
+        }
         showModal(
           "Ajustar exercício",
           `<h3>${esc(e.name)}</h3><form id="session-ex-form" class="fields" style="margin-top:18px"><label class="field full"><span>Meta prevista</span><input name="target" maxlength="250" value="${esc(e.target)}"></label><label class="field"><span>Descanso (segundos)</span><input name="rest" type="number" min="0" max="3600" step="1" required value="${e.rest}"></label><label class="field"><span>Tipo de registro</span><select name="type">${Object.entries(
@@ -2381,6 +2446,7 @@
             const apply = async () => {
               if (type !== e.type) {
                 e.type = type;
+                delete e.intervalTimer; delete e.intervalConfig; e.intervalKind = "";
                 e.sets.forEach((x) => {
                   x.load = null;
                   x.reps = null;
@@ -2480,7 +2546,10 @@
       function exportData() {
         const backup = {
           app: "FORGE",
-          version: VERSION,
+          version: BACKUP_VERSION,
+          appVersion: APP_VERSION,
+          schemaVersion: DB_SCHEMA_VERSION,
+          programVersion: prefs()?.appliedProgramVersion || null,
           exportedAt: new Date().toISOString(),
           data: clone(recoveryData || data),
         };
@@ -2516,11 +2585,11 @@
         if (
           !obj(raw) ||
           raw.app !== "FORGE" ||
-          raw.version !== VERSION ||
+          ![1, BACKUP_VERSION].includes(raw.version) ||
           !obj(raw.data)
         )
           fail(
-            "Formato ou versão incompatível. Use um backup JSON do FORGE v1.",
+            "Formato ou versão incompatível. Use um backup JSON do FORGE v1 ou v2.",
           );
         let d = raw.data;
         for (const name of STORES) {
@@ -2654,6 +2723,7 @@
         }
         if (d.measures.some((m) => !date(m.date) || !num(m.weight, 1, 650)))
           fail("Medida corporal inválida.");
+        validateV2Records(d, { fail, obj, str, id, num, nullable, boolean, pids });
         return clone(d);
       }
       async function readImport(file) {
@@ -2686,22 +2756,29 @@
                       incoming[name].forEach((r) => map.set(r.id, r));
                       merged[name] = [...map.values()];
                     }
+                    // A V1 merge must retain installed V2 plans and their edits without reinstalling the catalog.
+                    const importedPrefs = merged.settings.find(x => x.id === "preferences");
+                    if (!importedPrefs.programCatalogVersion && prefs().programCatalogVersion) {
+                      importedPrefs.programCatalogVersion = prefs().programCatalogVersion;
+                      importedPrefs.programs = clone(prefs().programs);
+                      importedPrefs.programs.find(p => p.id === "legacy").schedule = clone(importedPrefs.schedule);
+                      importedPrefs.currentProgram = "legacy";
+                      importedPrefs.appliedProgramVersion = "1";
+                      importedPrefs.programOfferDismissed = false;
+                    }
                     incoming = validateBackup({
                       app: "FORGE",
-                      version: VERSION,
+                      version: BACKUP_VERSION,
                       data: merged,
                     });
                   }
-                  const old = data,
-                    oldRecovery = recoveryData;
-                  data = incoming;
+                  if (active()) { toast("Finalize a sessão ativa antes de importar."); return; }
+                  incoming = prepareV2(incoming);
+                  validateBackup({ app: "FORGE", version: BACKUP_VERSION, data: incoming });
+                  const oldRecovery = recoveryData;
                   recoveryData = null;
-                  let ok = await persist();
-                  if (!ok) {
-                    data = old;
-                    recoveryData = oldRecovery;
-                    return;
-                  }
+                  let ok = await replaceData(incoming);
+                  if (!ok) { recoveryData = oldRecovery; return; }
                   pendingImport = null;
                   closeModal();
                   render();
@@ -2737,6 +2814,7 @@
         );
       }
       function tick() {
+        tickIntervals();
         let s = active();
         $$("[data-clock]").forEach((el) => {
           let record = data.sessions.find((s) => s.id === el.dataset.clock);
@@ -2759,13 +2837,28 @@
         } else $("#rest-timer").classList.add("hidden");
       }
       function renderUpdate() {
-        $("#update-banner").innerHTML = waitingWorker
+        $("#update-banner").innerHTML = programOffer() + (waitingWorker
           ? `<div class="notice">Nova versão disponível. ${active() ? "Finalize seu treino para atualizar com segurança." : '<button data-action="apply-update">Atualizar agora</button>'}</div>`
-          : "";
+          : "");
+      }
+      async function applyAppUpdate() {
+        if (!waitingWorker || active() || databaseBusy) return false;
+        await saveChain;
+        if (storageFailed || tabConflict || active() || databaseBusy) return false;
+        const saved = await readAll();
+        if (saved.sessions.some(s => s.status === "active")) {
+          toast("Há uma sessão ativa salva. Finalize-a antes de atualizar.");
+          return false;
+        }
+        // Recheck after awaits: a workout may have started while saves were pending.
+        if (storageFailed || tabConflict || active() || databaseBusy) return false;
+        waitingWorker.postMessage({ type: "SKIP_WAITING" });
+        return true;
       }
       async function setupPWA() {
         if (!("serviceWorker" in navigator)) return;
         try {
+          const hadController = !!navigator.serviceWorker.controller;
           const reg = await navigator.serviceWorker.register("./sw.js", {
             scope: "./",
           });
@@ -2786,7 +2879,7 @@
           });
           let reloading = false;
           navigator.serviceWorker.addEventListener("controllerchange", () => {
-            if (!reloading) {
+            if (hadController && !reloading) {
               reloading = true;
               if (!active()) location.reload();
             }
@@ -2837,7 +2930,7 @@
             let e = s.exercises.find((e) => e.id === el.dataset.ex);
             if (!e || !el.validity.valid) return;
             let key = el.dataset.exkey;
-            e[key] = ["bodyWeight", "speed"].includes(key)
+            e[key] = ["bodyWeight", "speed", "performance", "fatigue"].includes(key)
               ? el.value === ""
                 ? null
                 : key === "bodyWeight"
@@ -2853,7 +2946,12 @@
       });
       document.addEventListener("change", async (event) => {
         const el = event.target;
-        if (el.id === "pref-unit") {
+        if (el.id === "interval-phase") {
+          configureIntervals(el.dataset.id, Number(el.value));
+        } else if (el.dataset.supersets) {
+          data.sessions.find(s => s.id === el.dataset.supersets).supersetsEnabled = el.checked;
+          await persist();
+        } else if (el.id === "pref-unit") {
           prefs().unit = el.value;
           await persist();
           render();
@@ -2914,12 +3012,22 @@
       });
       document.addEventListener("click", async (event) => {
         const button = event.target.closest("[data-action]");
-        if (!button || button.disabled) return;
+        if (!button || button.disabled || databaseBusy) return;
         const a = button.dataset.action,
           id = button.dataset.id,
           sid = button.dataset.session;
         try {
-          if (a === "navigate") {
+          if (a.startsWith("interval-")) { await intervalAction(a, id); }
+          else if (a === "program-dismiss") { prefs().programOfferDismissed = true; await persist(); render(); }
+          else if (a === "restore") {
+            if (active()) { toast("Finalize a sessão ativa antes de restaurar a rotina."); return; }
+            confirmModal("Restaurar padrões da V1?", "Somente os sete planos e exercícios padrão da V1 serão repostos e a agenda V1 será aplicada. Isso substitui suas edições nesses padrões. Planos V2, personalizados, medidas e sessões permanecem. Para apenas alternar agendas sem repor padrões, use Programa de treinamento.", restoreLegacyDefaults, "Restaurar padrões");
+          }
+          else if (a === "program-confirm") {
+            if (active()) { toast("Finalize a sessão ativa antes de trocar o programa."); return; }
+            const selected = id;
+            confirmModal("Aplicar programa à semana?", "Somente a agenda semanal será trocada. Planos editados, exercícios, preferências e histórico serão preservados. Você pode exportar um backup antes em Ajustes.", () => applyProgram(selected), "Aplicar programa");
+          } else if (a === "navigate") {
             page = button.dataset.page;
             render();
             window.scrollTo(0, 0);
@@ -2950,15 +3058,19 @@
             let p = data.plans.find((p) => p.id === id);
             showModal(
               p.name,
-              `<p class="muted small" style="margin-bottom:18px">${esc(p.subtitle)}</p><div class="exercise-list">${previewItems(p)}</div>`,
+              `<p class="muted small" style="margin-bottom:18px">${esc(p.subtitle)}</p>${planContext(p)}<div class="exercise-list">${previewItems(p)}</div>`,
               `<button class="btn" data-action="edit-plan" data-id="${esc(id)}">Editar</button><button class="btn primary" data-action="start" data-id="${esc(id)}">${icon("play")}Iniciar hoje</button>`,
             );
           } else if (a === "pause") {
             let s = active();
             if (s.pausedAt) {
+              s.exercises.forEach(e => { if (e.intervalTimer?.sessionPaused) { resumeInterval(e.intervalTimer); delete e.intervalTimer.sessionPaused; } });
               s.pausedMs += Date.now() - s.pausedAt;
               s.pausedAt = null;
-            } else s.pausedAt = Date.now();
+            } else {
+              s.pausedAt = Date.now();
+              s.exercises.forEach(e => { if (e.intervalTimer?.status === "running") { pauseInterval(e.intervalTimer); e.intervalTimer.sessionPaused = true; syncIntervalRecord(e); } });
+            }
             await persist();
             render();
           } else if (a === "toggle-set") {
@@ -2982,7 +3094,7 @@
               prefs().autoRest &&
               e.rest > 0
             )
-              startRest(e.rest);
+              startRest(supersetRestFor(s, e, set));
             let scroll = window.scrollY;
             if (s.status === "completed") {
               let modalScroll = $("#modal .dialog-body").scrollTop;
@@ -3015,9 +3127,10 @@
             let s = active();
             confirmModal(
               "Finalizar treino?",
-              `${setsDone(s).length} séries / etapas registradas. Séries não concluídas serão mantidas como pendentes no histórico.`,
+              s.kind === "recovery" ? "Registrar recuperação? As atividades são opcionais; etapas sem registro não representam treino incompleto." : `${setsDone(s).length} séries / etapas registradas. Séries não concluídas serão mantidas como pendentes no histórico.`,
               async () => {
                 let now = Date.now();
+                s.exercises.forEach(e => { if (e.intervalTimer) { advanceInterval(e.intervalTimer, true, now); syncIntervalRecord(e); } });
                 if (s.pausedAt) s.pausedMs += now - s.pausedAt;
                 s.pausedAt = null;
                 s.endedAt = now;
@@ -3161,26 +3274,7 @@
           } else if (a === "export") exportData();
           else if (a === "import") $("#import-file").click();
           else if (a === "retry-save") await persist();
-          else if (a === "restore") {
-            confirmModal(
-              "Restaurar rotina original?",
-              "Os sete planos iniciais e seus exercícios serão restaurados, assim como a programação semanal. O histórico, as medidas e os exercícios personalizados serão preservados.",
-              async () => {
-                let original = defaults();
-                for (const key of ["plans", "exercises"]) {
-                  let map = new Map(data[key].map((r) => [r.id, r]));
-                  original[key].forEach((r) => map.set(r.id, r));
-                  data[key] = [...map.values()];
-                }
-                prefs().schedule = original.settings[0].schedule;
-                await persist();
-                closeModal();
-                render();
-                toast("Rotina original restaurada.");
-              },
-              "Restaurar",
-            );
-          } else if (a === "clear-data") {
+          else if (a === "clear-data") {
             confirmModal(
               "Apagar todos os dados locais?",
               "Esta ação remove sessões, medidas, treinos e exercícios personalizados, inclusive o treino em andamento. Exporte um backup antes de continuar.",
@@ -3246,11 +3340,7 @@
             } else
               toast("Abra por HTTPS ou localhost para ativar o modo offline.");
           } else if (a === "apply-update") {
-            if (!active() && waitingWorker) {
-              await saveChain;
-              if (!storageFailed)
-                waitingWorker.postMessage({ type: "SKIP_WAITING" });
-            }
+            await applyAppUpdate();
           }
         } catch (e) {
           toast("Não foi possível concluir: " + e.message);
@@ -3275,18 +3365,22 @@
         try {
           db = await openDB();
           data = await readAll();
-          if (!data.settings.length) {
-            data = defaults();
-            await persist();
-          } else validateBackup({ app: "FORGE", version: VERSION, data });
-          updateSaveStatus();
+          persistedData = clone(data);
+          const fresh = STORES.every(name => data[name].length === 0);
+          if (!fresh) validateBackup({ app: "FORGE", version: BACKUP_VERSION, data });
+          const candidate = fresh ? defaults() : prepareV2(data);
+          validateBackup({ app: "FORGE", version: BACKUP_VERSION, data: candidate });
+          if (JSON.stringify(candidate) !== JSON.stringify(data)) {
+            if (await persist(candidate)) data = candidate;
+            else if (fresh) data = candidate;
+          }
+          if (!storageFailed) updateSaveStatus();
         } catch (e) {
-          if (data.settings.length) recoveryData = clone(data);
+          recoveryData = clone(data);
           data = defaults();
           storageError(
-            "Armazenamento indisponível ou inválido: " +
-              e.message +
-              ". Os novos registros podem não permanecer; exporte uma cópia.",
+            "Armazenamento indisponível ou inválido: " + e.message +
+            ". Os dados anteriores foram preservados. Exporte a cópia de recuperação antes de importar um backup válido.",
           );
         }
         render();
