@@ -1,0 +1,7 @@
+# Personal exports and local QA output must never be versioned.
+forge-backup-*.json
+backups/
+test-results/
+playwright-report/
+node_modules/
+.DS_Store
