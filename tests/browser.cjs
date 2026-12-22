@@ -41,6 +41,30 @@ async function run() {
     assert.equal(result.error, false); assert.equal(result.db, 'forge-training-log'); assert.equal(result.version, 1);
     assert.equal(result.program, 'athletic-cutting-v2'); assert.deepEqual(result.counts, [18, 16, 22]); assert.equal(result.sessions, 0); assert.ok(result.valid);
   });
+  await check('Weekly schedule and home screen show four rest days without logging actions', async () => {
+    const result = await page.evaluate(() => {
+      const today = dayIndex(new Date());
+      const original = prefs().schedule[today];
+      const rest = [1, 3, 5, 6].map(day => getPlan(day));
+      try {
+        return {
+          rest: rest.map(plan => {
+            prefs().schedule[today] = plan.id;
+            const view = document.createElement('div');
+            view.innerHTML = renderToday();
+            return isRestDay(plan) && !view.querySelector('[data-action="start"]');
+          }),
+          monday: data.plans.find(p => p.id === 'plan-v2-0').items.some(i => i.stage === 'Condicionamento'),
+          wednesday: data.plans.find(p => p.id === 'plan-v2-2').items.map(i => getEx(i.exerciseId).name),
+        };
+      } finally { prefs().schedule[today] = original; }
+    });
+    assert.deepEqual(result.rest, [true, true, true, true]);
+    assert.equal(result.monday, false);
+    assert.ok(result.wednesday.includes('Leg press horizontal sentado'));
+    assert.ok(!result.wednesday.some(name => /salto|45°/i.test(name)));
+    assert.ok(result.wednesday.at(-1).includes('Corrida'));
+  });
   await check('All pages responsive at 390px and 320px; desktop; no horizontal overflow', async () => {
     for (const width of [390, 320, 1440]) {
       await page.setViewportSize({ width, height: 844 });
@@ -94,13 +118,15 @@ async function run() {
     assert.equal(await page.evaluate(() => sessionVolume(active())), 320);
   });
   await check('Intervals cannot start before resistance work; editable configuration in UI', async () => {
-    await page.evaluate(() => render());
+    await page.locator('[data-action="finish"]').click(); await submit(page);
+    await page.locator('[data-action="close-modal"]').last().click();
+    await page.evaluate(() => startSession('plan-v2-2'));
     assert.equal(await page.evaluate(() => active().exercises.find(e => e.intervalKind).instructions.includes('6 a 8 ciclos')), false);
     assert.equal(await page.evaluate(() => getEx('ex-2-1').instructions.includes('6 a 8 ciclos')), true);
     assert.equal(await page.locator('[data-action="interval-start"]').isDisabled(), true);
     await page.locator('[data-action="interval-config"]').click();
     await page.locator('#interval-phase').selectOption('2');
-    assert.equal(await page.locator('[name="runSec"]').inputValue(), '75');
+    assert.equal(await page.locator('[name="runSec"]').inputValue(), '30');
     await page.locator('[name="runSpeed"]').fill('10.5');
     await page.locator('[name="warmupSec"]').fill('2'); await page.locator('[name="cooldownSec"]').fill('2');
     await submit(page);
@@ -126,18 +152,18 @@ async function run() {
   });
   await check('Independent walk, multiple completed activities on same date, saved speed/distance/RPE', async () => {
     const original = await page.evaluate(() => clone(completed()[0]));
-    await page.locator('[data-action="start"][data-id="plan-v2-walk"]').click();
+    await page.evaluate(() => startSession('plan-v2-walk'));
     await page.locator('[data-key="durationSec"]').fill('60'); await page.locator('[data-key="distance"]').fill('5'); await page.locator('[data-key="rpe"]').fill('4');
     await page.locator('summary').filter({ hasText: 'Notas e detalhes' }).click();
     await page.locator('[data-exkey="speed"]').fill('5'); await page.locator('[data-action="toggle-set"]').click();
     await page.locator('[data-action="finish"]').click(); await submit(page);
     await page.locator('[data-action="close-modal"]').last().click();
     const result = await page.evaluate(id => ({ original: data.sessions.find(s => s.id === id), count: completed().length, walk: completed()[0] }), original.id);
-    assert.deepEqual(result.original, original); assert.equal(result.count, 2); assert.equal(result.walk.localDate, original.localDate);
+    assert.deepEqual(result.original, original); assert.equal(result.count, 3); assert.equal(result.walk.localDate, original.localDate);
     assert.equal(result.walk.exercises[0].sets[0].durationSec, 3600); assert.equal(result.walk.exercises[0].speed, 5);
   });
   await check('Football optional performance/fatigue; Sunday recovery; weekly sports metrics', async () => {
-    await page.evaluate(() => startSession('plan-v2-5'));
+    await page.evaluate(() => startSession('plan-5'));
     await page.locator('[data-exkey="performance"]').fill('8'); await page.locator('[data-exkey="fatigue"]').fill('6');
     await page.locator('[data-action="finish"]').click(); await submit(page);
     assert.ok(await page.locator('#modal').textContent().then(x => x.includes('Desempenho: 8/10') && x.includes('Fadiga física: 6/10')));
@@ -150,7 +176,7 @@ async function run() {
   await check('V2 export is a downloadable, validated backup; rejected malformed additive fields', async () => {
     const downloadPromise = page.waitForEvent('download'); await page.evaluate(() => exportData());
     const download = await downloadPromise; backup = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
-    assert.equal(backup.version, 2); assert.equal(backup.schemaVersion, 1); assert.equal(backup.appVersion, '2.0.0');
+    assert.equal(backup.version, 2); assert.equal(backup.schemaVersion, 1); assert.equal(backup.appVersion, '2.1.0');
     await page.evaluate(raw => {
       validateBackup(raw);
       const bad = clone(raw); bad.data.sessions.find(s => s.exercises.some(e => e.intervalTimer)).exercises.find(e => e.intervalTimer).intervalTimer.config.runSec = -1;
@@ -201,7 +227,7 @@ async function run() {
     legacy = await old.evaluate(() => clone(data));
     await old.waitForFunction(() => !!waitingWorker);
     await old.locator('[data-action="apply-update"]').click();
-    await old.waitForFunction(() => typeof APP_VERSION !== 'undefined' && APP_VERSION === '2.0.0'); await ready(old);
+    await old.waitForFunction(() => typeof APP_VERSION !== 'undefined' && APP_VERSION === '2.1.0'); await ready(old);
     const upgraded = await old.evaluate(() => clone(data));
     for (const key of ['sessions', 'measures']) assert.deepEqual(records(upgraded[key]), records(legacy[key]));
     for (const key of ['exercises', 'plans']) for (const record of legacy[key]) assert.deepEqual(upgraded[key].find(x => x.id === record.id), record);
@@ -214,7 +240,7 @@ async function run() {
     assert.equal(await old.locator('[data-action="program-dismiss"]').count(), 0);
     await old.locator('[data-page="settings"]').click();
     await old.locator('[data-action="program-confirm"][data-id="athletic-cutting-v2"]').click(); await submit(old);
-    assert.equal(await old.evaluate(() => prefs().appliedProgramVersion), '2.0.0');
+    assert.equal(await old.evaluate(() => prefs().appliedProgramVersion), '2.1.0');
     await old.evaluate(() => applyProgram('legacy'));
     assert.deepEqual(await old.evaluate(() => prefs().schedule), legacy.settings[0].schedule);
     await old.evaluate(() => applyProgram('athletic-cutting-v2'));
@@ -286,10 +312,13 @@ async function run() {
     assert.equal(await scratch.evaluate(() => getPlan(0).items[0].sets), 2);
   });
   await check('Running interval catches up after reload, auto-records once and fits mobile screens', async () => {
+    await scratch.locator('[data-action="finish"]').click(); await submit(scratch);
+    await scratch.locator('[data-action="close-modal"]').last().click();
+    await scratch.evaluate(() => startSession('plan-v2-2'));
     await scratch.evaluate(async () => {
       const s = active(), e = s.exercises.find(e => e.intervalKind);
       s.exercises.filter(e => e.stage === 'Musculação').forEach(e => e.skipped = true);
-      e.intervalConfig = { ...intervalPreset('endurance'), cycles: 1, runSec: 1, walkSec: 1, warmupSec: 1, cooldownSec: 1 };
+      e.intervalConfig = { ...intervalPreset('speed'), cycles: 1, runSec: 1, walkSec: 1, warmupSec: 1, cooldownSec: 1 };
       await intervalAction('interval-start', e.id);
       e.intervalTimer.cursorAt -= 600000;
       await persist();

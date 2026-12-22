@@ -1,9 +1,14 @@
 "use strict";
-// Additive content migration. No historical record or existing exercise is edited.
-const PROGRAM_VERSION = "2.0.0";
+// Catalog migrations update plan templates while sessions retain their snapshots.
+const PROGRAM_VERSION = "2.1.0";
 const V2_ID = "athletic-cutting-v2";
 const STAGES = ["", "Aquecimento", "Explosão", "Musculação", "Condicionamento", "Recuperação"];
 const TRAINING_GUIDANCE = "Programa inicial de 8–12 semanas; reavalie a recuperação após as duas primeiras. Compostos: RIR 2–3, evitando falha sistemática. Isolamentos: RIR 1–2; RIR 0–1 na última série é opcional. Priorize execução, amplitude e controle. Progrida nas repetições antes da carga, sempre manualmente. Reduza séries ou pule exercícios em semanas de menor recuperação. São 56 séries semanais de musculação, sem contar aquecimento, saltos ou cardio. Tempos são estimativas, não limites rígidos. Caminhadas de segunda, quarta e sexta acontecem fora da academia.";
+
+const mondayDetails = { name: "Full Body", subtitle: "Força geral e preservação muscular", durationEstimate: "45–55 min" };
+const wednesdayDetails = { subtitle: "Força de pernas e corrida curta na esteira", durationEstimate: "55–60 min" };
+const restDetails = { name: "Recuperação total", subtitle: "Dia de descanso. Nada para registrar.", durationEstimate: "", kind: "recovery" };
+function isRestDay(plan) { return plan.kind === "recovery" && plan.items.length === 0; }
 
 function prepareV2(source, fresh = false) {
   const next = clone(source), pref = next.settings.find(x => x.id === "preferences");
@@ -18,6 +23,30 @@ function prepareV2(source, fresh = false) {
     next.exercises.push({ id, name, type, category: TYPES[type], instructions: "", loadEnabled: load });
     return id;
   };
+  const seatedPress = exercise("horizontal-press", "Leg press horizontal sentado");
+  if (pref.programCatalogVersion === "2.0.0") {
+    const monday = next.plans.find(p => p.id === "plan-v2-0");
+    if (monday) {
+      Object.assign(monday, mondayDetails);
+      monday.items = monday.items.filter(i => i.stage !== "Condicionamento");
+    }
+    const wednesday = next.plans.find(p => p.id === "plan-v2-2");
+    if (wednesday) {
+      Object.assign(wednesday, wednesdayDetails);
+      wednesday.items = wednesday.items.filter(i => i.id !== "plan-v2-2-item-2");
+      for (const item of wednesday.items) {
+        if (item.id === "plan-v2-2-item-3") item.exerciseId = seatedPress;
+      }
+    }
+    for (const day of [1, 3, 5, 6]) {
+      const rest = next.plans.find(p => p.id === "plan-v2-" + day);
+      if (rest) Object.assign(rest, restDetails, { items: [], guidance: "" });
+    }
+    pref.programs.find(p => p.id === V2_ID).version = PROGRAM_VERSION;
+    if (pref.currentProgram === V2_ID) pref.appliedProgramVersion = PROGRAM_VERSION;
+    pref.programCatalogVersion = PROGRAM_VERSION;
+    return next;
+  }
   const ex = {
     warmup: exercise("warmup", "Aquecimento geral e específico", "mobility"),
     trot: exercise("trot", "Caminhada e trote leve", "running"),
@@ -29,9 +58,7 @@ function prepareV2(source, fresh = false) {
     calf: exercise("calf", "Panturrilha em pé", "strength", ["Panturrilha em pé com halteres"]),
     lateral: exercise("lateral", "Elevação lateral com halteres"),
     wheel: exercise("wheel", "Ab Wheel", "calisthenics"),
-    endurance: exercise("endurance", "Corrida intervalada", "running"),
-    jump: exercise("jump", "Salto vertical explosivo", "power"),
-    press: exercise("press", "Leg press 45°"),
+    press: seatedPress,
     split: exercise("split", "Agachamento búlgaro com halteres"),
     curl: exercise("curl", "Mesa flexora"),
     thrust: exercise("thrust", "Elevação pélvica", "strength", ["Elevação pélvica com barra"]),
@@ -47,10 +74,6 @@ function prepareV2(source, fresh = false) {
     biceps: exercise("biceps", "Rosca martelo", "strength", ["Rosca direta"]),
     triceps: exercise("triceps", "Tríceps na polia"),
     walk: exercise("walk", "Caminhada ao ar livre", "running"),
-    footballWarmup: exercise("football-warmup", "Aquecimento progressivo", "mobility"),
-    football: exercise("football", "Futebol de campo", "football"),
-    cooldown: exercise("cooldown", "Caminhada de desaceleração", "running"),
-    optionalMobility: exercise("optional-mobility", "Mobilidade opcional", "mobility"),
   };
   const item = (key, sets, target, rest = 0, extra = {}) => ({ exerciseId: ex[key], sets, target, rest, stage: "Musculação", ...extra });
   const warmup = () => item("warmup", 1, "≈ 5 min + séries preparatórias quando necessário", 0, { stage: "Aquecimento" });
@@ -60,24 +83,23 @@ function prepareV2(source, fresh = false) {
   const plan = (day, name, subtitle, durationEstimate, items, kind = "strength") => {
     const id = "plan-v2-" + day;
     if (next.plans.some(p => p.id === id)) throw new Error("Conflito de identificador no programa: " + id);
-    next.plans.push({ id, name, subtitle, durationEstimate, kind, programId: V2_ID, guidance: TRAINING_GUIDANCE,
+    next.plans.push({ id, name, subtitle, durationEstimate, kind, programId: V2_ID, guidance: items.length ? TRAINING_GUIDANCE : "",
       items: items.map((x, i) => ({ id: id + "-item-" + i, cue: x.stage === "Musculação" ? compound : "", ...x })) });
     return id;
   };
+  const restDay = day => plan(day, restDetails.name, restDetails.subtitle, "", [], restDetails.kind);
   const schedule = [
-    plan(0, "Full Body + Endurance", "Força geral, preservação muscular e resistência entre esforços", "55–65 min", [
+    plan(0, mondayDetails.name, mondayDetails.subtitle, mondayDetails.durationEstimate, [
       warmup(), item("squat", 3, "6–8 reps", 150), item("bench", 3, "6–10 reps", 120),
       item("row", 3, "8–12 reps", 90), item("rdl", 3, "8–10 reps", 120),
       item("calf", 2, "12–15 reps", 60, { cue: isolation, superset: "A", supersetRest: 60 }),
       item("lateral", 2, "12–15 reps", 60, { cue: isolation, superset: "A", supersetRest: 60 }),
       item("wheel", 2, "8–12 reps", 60),
-      item("endurance", 1, "4–5 ciclos · progressão manual", 0, { stage: "Condicionamento", intervalKind: "endurance", activityKind: "running", cue: "Após a musculação. Resistência e recuperação entre esforços. Corrida RPE 7–8; referência 9–12 km/h; caminhada 4,5–6 km/h; inclinação 0–1%. Inclua caminhada breve antes e depois." }),
     ]),
-    plan(1, "Active Recovery", "Caminhada leve a moderada ao ar livre · sem musculação", "60 min", [walk("60 min · leve a moderada")], "recovery"),
-    plan(2, "Lower Body Athletic + Speed", "Força, hipertrofia, potência e tolerância a velocidades mais altas", "60–65 min", [
+    restDay(1),
+    plan(2, "Lower Body Athletic + Speed", wednesdayDetails.subtitle, wednesdayDetails.durationEstimate, [
       item("trot", 1, "3 min", 0, { stage: "Aquecimento" }),
       item("mobility", 1, "2 min", 0, { stage: "Aquecimento" }),
-      item("jump", 3, "3 saltos", 90, { stage: "Explosão", cue: "Máxima intenção de explosão com controle e aterrissagem estável. Não vá até a fadiga. Interrompa em caso de dor ou perda da qualidade do movimento." }),
       item("press", 3, "8–10 reps", 120),
       item("split", 2, "8 repetições por perna", 90, { cue: compound + " Faça 8 repetições em cada perna por série; não duplique automaticamente a carga no registro." }),
       item("curl", 3, "8–12 reps", 90, { cue: isolation }),
@@ -86,7 +108,7 @@ function prepareV2(source, fresh = false) {
       item("seatedCalf", 3, "12–20 reps", 60, { cue: isolation }),
       item("speed", 1, "4–5 ciclos curtos · progressão manual", 0, { stage: "Condicionamento", intervalKind: "speed", activityKind: "running", cue: "Obrigatoriamente após a musculação. Esforços curtos de alta intensidade; não são equivalentes integrais a sprints em campo. Sem esforço máximo. Considere aceleração e desaceleração da esteira; reduza a velocidade pelos controles, sem saltar para as laterais. Caminhada 4–5 km/h; inclinação 0–1%. Inclua 1–2 min progressivos antes e desaceleração depois. Interrompa por dor, insegurança ou perda de qualidade." }),
     ]),
-    plan(3, "Active Recovery", "Caminhada leve a moderada · priorize a recuperação", "60 min", [walk("60 min · leve a moderada")], "recovery"),
+    restDay(3),
     plan(4, "Upper Body Hypertrophy", "Força e hipertrofia dos membros superiores · pernas preservadas para sábado", "55–65 min", [
       warmup(), item("incline", 3, "8–12 reps", 120),
       item("pullup", 3, "6–10 reps", 120, { cue: "Pegada pronada ou supinada; mantenha uma convenção para comparar. " + compound }),
@@ -97,15 +119,8 @@ function prepareV2(source, fresh = false) {
       item("biceps", 3, "10–12 reps", 60, { cue: "Rosca direta ou martelo. " + isolation, superset: "B", supersetRest: 60 }),
       item("triceps", 3, "10–12 reps", 60, { cue: isolation, superset: "B", supersetRest: 60 }),
     ]),
-    plan(5, "Football Performance", "Aquecimento progressivo, partida e desaceleração", "Duração real da partida", [
-      item("footballWarmup", 1, "8–10 min", 0, { stage: "Aquecimento" }),
-      item("football", 1, "Duração real · campos opcionais", 0, { stage: "Condicionamento" }),
-      item("cooldown", 1, "3–5 min", 0, { stage: "Recuperação", activityKind: "walking" }),
-    ], "football"),
-    plan(6, "Recovery", "Recuperação sem metas obrigatórias · passeios leves com cachorro são bem-vindos", "Duração livre", [
-      walk("Caminhada leve · duração livre"),
-      item("optionalMobility", 1, "5–10 min · opcional", 0, { stage: "Recuperação" }),
-    ], "recovery"),
+    restDay(5),
+    restDay(6),
   ];
   plan("walk", "Caminhada independente", "Atividade adicional, registrada separadamente do treino principal", "Duração livre", [walk("Até 60 min ou duração desejada · leve a moderada")], "walking");
   pref.programs = [
@@ -144,7 +159,7 @@ async function applyProgram(id) {
 function programOffer() {
   const p = prefs();
   if (!p || p.programOfferDismissed || recoveryData) return "";
-  return `<section class="notice"><h3>Conheça o Athletic Cutting V2</h3><p>3 dias de musculação. Treinos de aproximadamente 60 minutos. Corrida intervalada e velocidade na esteira. Caminhadas e futebol. Histórico preservado.</p><div class="row wrap"><button data-action="export">Exportar backup</button><button data-action="program-confirm" data-id="${V2_ID}" ${active() ? "disabled" : ""}>Aplicar novo programa</button><button data-action="program-dismiss">Manter rotina atual</button></div>${active() ? "Finalize a sessão ativa para aplicar o programa." : ""}</section>`;
+  return `<section class="notice"><h3>Conheça o Athletic Cutting V2</h3><p>3 dias de musculação. Treinos de aproximadamente 60 minutos. Condicionamento na quarta. Recuperação total na terça, quinta, sábado e domingo. Histórico preservado.</p><div class="row wrap"><button data-action="export">Exportar backup</button><button data-action="program-confirm" data-id="${V2_ID}" ${active() ? "disabled" : ""}>Aplicar novo programa</button><button data-action="program-dismiss">Manter rotina atual</button></div>${active() ? "Finalize a sessão ativa para aplicar o programa." : ""}</section>`;
 }
 
 function programSettings() {
