@@ -1243,7 +1243,7 @@
           </div>
           <strong>Seu treino. Seus dados.</strong>Privado, direto no
           dispositivo.
-          <div style="margin-top: 22px; color: #5f6c5d">FORGE / V2.0.0</div>
+          <div style="margin-top: 22px; color: #5f6c5d">FORGE / V2.1.0</div>
         </div>
       </aside>
       <main class="main">
@@ -1279,8 +1279,8 @@
     <script src="./validation-v2.js"></script>
     <script>
       "use strict";
-      // FORGE v2.0.0. All personal records stay in IndexedDB. No network API or telemetry.
-      const APP_VERSION = "2.0.0",
+      // FORGE v2.1.0. All personal records stay in IndexedDB. No network API or telemetry.
+      const APP_VERSION = "2.1.0",
         DB_SCHEMA_VERSION = 1,
         BACKUP_VERSION = 2,
         DB_NAME = "forge-training-log",
@@ -1852,7 +1852,7 @@
               ? "Treino registrado. Cada sessão constrói o próximo passo."
               : p.kind === "recovery" ? "Dia de recuperação. Sem metas obrigatórias de desempenho." : "O próximo passo começa com você.",
           ) +
-          `<div class="layout"><div class="primary-col"><section class="card hero"><div class="row between"><span class="pill green"><span class="dot"></span>${p.kind === "recovery" || dayIndex(d) === 6 ? "RECUPERAÇÃO ATIVA" : "TREINO DO DIA"}</span><button class="iconbtn" data-action="edit-plan" data-id="${esc(p.id)}" aria-label="Editar treino do dia">${icon("edit")}</button></div><h2>${esc(p.name)}</h2><p class="hero-sub">${esc(p.subtitle)}</p>${planContext(p)}<div class="hero-bottom row between"><div class="hero-details"><span>${icon("dumbbell")}${p.items.length} exercícios</span><span>${icon("flag")}${plannedSetCount(p)} séries / etapas</span></div><button class="btn primary" data-action="start" data-id="${esc(p.id)}">${icon("play")}${p.kind === "recovery" ? "Registrar recuperação" : "Iniciar treino"}</button></div></section><button class="btn full" style="margin-top:16px" data-action="start" data-id="plan-v2-walk">${icon("plus")}Caminhada independente</button><div class="row between section-label"><h2>Seu roteiro de hoje</h2><span class="small muted">${String(p.items.length).padStart(2, "0")} EXERCÍCIOS</span></div><div class="exercise-list">${previewItems(p)}</div></div><aside class="stack"><section class="card"><div class="row between"><h2 class="aside-title">Nesta semana</h2>${icon("calendar")}</div><div class="weekdays">${weekDates()
+          `<div class="layout"><div class="primary-col">${isRestDay(p) ? `<section class="card hero"><h2>${esc(p.name)}</h2><p class="hero-sub">${esc(p.subtitle)}</p></section>` : `<section class="card hero"><div class="row between"><span class="pill green"><span class="dot"></span>${p.kind === "recovery" || dayIndex(d) === 6 ? "RECUPERAÇÃO ATIVA" : "TREINO DO DIA"}</span><button class="iconbtn" data-action="edit-plan" data-id="${esc(p.id)}" aria-label="Editar treino do dia">${icon("edit")}</button></div><h2>${esc(p.name)}</h2><p class="hero-sub">${esc(p.subtitle)}</p>${planContext(p)}<div class="hero-bottom row between"><div class="hero-details"><span>${icon("dumbbell")}${p.items.length} exercícios</span><span>${icon("flag")}${plannedSetCount(p)} séries / etapas</span></div><button class="btn primary" data-action="start" data-id="${esc(p.id)}">${icon("play")}${p.kind === "recovery" ? "Registrar recuperação" : "Iniciar treino"}</button></div></section><button class="btn full" style="margin-top:16px" data-action="start" data-id="plan-v2-walk">${icon("plus")}Caminhada independente</button><div class="row between section-label"><h2>Seu roteiro de hoje</h2><span class="small muted">${String(p.items.length).padStart(2, "0")} EXERCÍCIOS</span></div><div class="exercise-list">${previewItems(p)}</div>`}</div><aside class="stack"><section class="card"><div class="row between"><h2 class="aside-title">Nesta semana</h2>${icon("calendar")}</div><div class="weekdays">${weekDates()
             .map(
               (d, i) =>
                 `<div class="weekday ${localDate(d) === localDate() ? "today" : ""} ${completed().some((s) => s.localDate === localDate(d)) ? "done" : ""}"><span>${DAYS[i].slice(0, 3).toUpperCase()}</span><b>${d.getDate()}</b></div>`,
@@ -1887,6 +1887,9 @@
                 sessions = completed().filter(
                   (s) => s.localDate === localDate(d),
                 );
+              if (isRestDay(p)) {
+                return `<section class="card day-card ${localDate(d) === localDate() ? "is-today" : ""}"><div class="row between"><span class="eyebrow">${DAYS[i]}</span><span class="day-date">${shortDate(localDate(d))}</span></div><h3>${esc(p.name)}</h3><p>${esc(p.subtitle)}</p></section>`;
+              }
               return `<section class="card day-card ${localDate(d) === localDate() ? "is-today" : ""}"><div class="row between"><span class="eyebrow ${localDate(d) === localDate() ? "lime" : "muted"}">${DAYS[i]} ${localDate(d) === localDate() ? "· HOJE" : ""}</span><span class="day-date">${shortDate(localDate(d))}</span></div><h3>${esc(p.name)}</h3><p>${esc(p.subtitle)}${p.durationEstimate ? "<br>Estimativa: " + esc(p.durationEstimate) : ""}<br>${p.items.length} exercícios · ${plannedSetCount(p)} séries / etapas</p>${sessions.length ? `<span class="pill green" style="margin-bottom:12px">${icon("check")}${sessions.length} sessão(ões) registrada(s)</span>` : ""}<div class="row wrap"><button class="btn small" data-action="plan-detail" data-id="${esc(p.id)}">Ver treino ${icon("arrow")}</button><button class="iconbtn" data-action="edit-plan" data-id="${esc(p.id)}" aria-label="Editar ${esc(p.name)}">${icon("edit")}</button></div></section>`;
             })
             .join(

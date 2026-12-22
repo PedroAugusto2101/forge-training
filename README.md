@@ -1,4 +1,4 @@
-# FORGE — Training Log v2.0.0
+# FORGE — Training Log v2.1.0
 
 Diário pessoal de treinos em português brasileiro. HTML, CSS e JavaScript puro, sem dependências, backend, CDN, analytics ou serviços pagos. Novas instalações usam o **Athletic Cutting V2**; sessões e medidas começam vazias. Instalações anteriores recebem os novos planos, mas só trocam a agenda mediante confirmação.
 
@@ -23,7 +23,7 @@ A implementação está na branch `feature/forge-v2`. Nenhum push ou deploy é n
 1. Revise o diff e execute a suíte descrita em `VERIFICACAO.md`.
 2. Faça backup pelo FORGE instalado e guarde-o fora do repositório.
 3. Envie a branch `feature/forge-v2` e abra um PR para `main`; revise antes de integrar.
-4. Publique **todos os arquivos de produção juntos**, incluindo `program-v2.js`, `intervals.js` e `validation-v2.js`, com `CACHE_VERSION = "v2.0.0"`.
+4. Publique **todos os arquivos de produção juntos**, incluindo `program-v2.js`, `intervals.js` e `validation-v2.js`, com `CACHE_VERSION = "v2.1.0"`.
 5. Preserve a configuração Pages, a origem, a pasta e a URL existentes: `https://pedroaugusto2101.github.io/forge-training/`. Não crie outra instalação para atualizar.
 6. Após o deploy, siga a atualização no iPhone abaixo e a validação manual de `VERIFICACAO.md`.
 
@@ -35,13 +35,13 @@ auxiliar; confira o diff antes de enviar.
 
 | Dia | Plano | Estimativa |
 |---|---|---|
-| Segunda | Full Body + Endurance · 18 séries | 55–65 min |
-| Terça | Active Recovery · caminhada | 60 min |
-| Quarta | Lower Body Athletic + Speed · 16 séries + 3 séries de saltos | 60–65 min |
-| Quinta | Active Recovery · caminhada | 60 min |
+| Segunda | Full Body · 18 séries | 45–55 min |
+| Terça | Recuperação total | — |
+| Quarta | Lower Body Athletic + Speed · 16 séries, com leg press horizontal sentado, e corrida | 55–60 min |
+| Quinta | Recuperação total | — |
 | Sexta | Upper Body Hypertrophy · 22 séries | 55–65 min |
-| Sábado | Football Performance | Duração real da partida |
-| Domingo | Recovery | Livre, sem metas obrigatórias |
+| Sábado | Recuperação total | — |
+| Domingo | Recuperação total | — |
 
 As caminhadas de segunda, quarta e sexta são adicionais, fora da sessão da academia.
 O botão **Caminhada independente** em Hoje inicia uma sessão própria; finalize a
@@ -58,7 +58,6 @@ pernas nem corrida intensa. Domingo é recuperação, sem obrigação de conclui
 
 ### Intervalos e superséries
 
-- Segunda: resistência, 4 × 60/60 s, 5 × 60/60 s ou 5 × 75/45 s.
 - Quarta: esforços curtos, 4 × 20/100 s, 5 × 20/100 s ou 5 × 30/90 s.
 - Em **Configurar fase e velocidades**, selecione a fase manualmente. As semanas
   são referências; o calendário nunca aumenta intensidade ou carga. A última
@@ -199,11 +198,11 @@ Para atualizar:
 
 1. Faça um backup dos registros.
 2. Edite/substitua os arquivos no repositório.
-3. **Altere `CACHE_VERSION` em `sw.js` em toda publicação que modificar arquivos**, por exemplo de `v2.0.0` para `v2.0.1`.
+3. **Altere `CACHE_VERSION` em `sw.js` em toda publicação que modificar arquivos**, por exemplo de `v2.0.0` para `v2.1.0`.
 4. Publique os arquivos juntos na mesma alteração/commit.
 5. No aplicativo conectado, use **Ajustes → Verificar atualização**.
 6. A nova versão aguarda. O botão **Atualizar agora** só é oferecido sem treino ativo; finalize o treino antes de aplicá-la.
-7. Confirme e aguarde a recarga. Em Ajustes, verifique **FORGE 2.0.0**.
+7. Confirme e aguarde a recarga. Em Ajustes, verifique **FORGE 2.1.0**.
 8. Exporte uma cópia e confirme **Aplicar novo programa** quando desejar mudar a agenda. O histórico permanece.
 
 No iPhone, faça esse processo no FORGE que já está instalado na Tela de Início,
@@ -222,9 +221,9 @@ As versões são independentes:
 
 | Responsabilidade | Constante / valor |
 |---|---|
-| Aplicativo | `APP_VERSION = "2.0.0"` |
-| Programa | `PROGRAM_VERSION = "2.0.0"` |
-| Cache | `CACHE_VERSION = "v2.0.0"` |
+| Aplicativo | `APP_VERSION = "2.1.0"` |
+| Programa | `PROGRAM_VERSION = "2.1.0"` |
+| Cache | `CACHE_VERSION = "v2.1.0"` |
 | Schema IndexedDB | `DB_SCHEMA_VERSION = 1` |
 | Formato de backup | `BACKUP_VERSION = 2`, aceita 1 e 2 |
 

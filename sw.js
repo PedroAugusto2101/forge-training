@@ -1,6 +1,6 @@
 "use strict";
 // Bump CACHE_VERSION whenever any shipped file changes. Waiting updates need user consent.
-const CACHE_VERSION = "v2.0.0";
+const CACHE_VERSION = "v2.1.0";
 const CACHE_PREFIX = "forge-" + self.registration.scope + "-";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const CORE = [

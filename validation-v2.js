@@ -30,7 +30,7 @@ function validateV2Records(d, { fail, obj, str, id, num, nullable, boolean, pids
       fail("Intervalos exigem registro de corrida.");
   }
   const pref = d.settings.find(x => x.id === "preferences");
-  if (!optional(pref, "programOfferDismissed", boolean) || !optional(pref, "programCatalogVersion", v => v === PROGRAM_VERSION) ||
+  if (!optional(pref, "programOfferDismissed", boolean) || !optional(pref, "programCatalogVersion", v => ["2.0.0", PROGRAM_VERSION].includes(v)) ||
       !optional(pref, "appliedProgramVersion", v => str(v, 50)) || !optional(pref, "currentProgram", id)) fail("Versão do programa inválida.");
   if (pref.programs !== undefined) {
     if (!Array.isArray(pref.programs) || pref.programs.length > 50 || !pref.programs.length) fail("Catálogo de programas inválido.");
